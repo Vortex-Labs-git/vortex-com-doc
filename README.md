@@ -23,15 +23,15 @@ flowchart LR
 | 2 | [App ↔ Device (direct)](docs/02-app-device/README.md) | Vortex App and Vortex Device | WebSocket |
 | 3 | [WebServer ↔ Device](docs/03-webserver-device/README.md) | WebServer and Vortex Devices | MQTT |
 
-See also the [firmware check](docs/firmware-check.md): docs 2 and 3 compared against the device firmware.
+Docs 2 and 3 are written from the device firmware branches listed below, which are the source of truth. See [firmware notes](docs/firmware-check.md) for known firmware issues and the impact on doc 1.
 
 ## Devices
 
 | Device | ID prefix | Firmware repo |
 |--------|-----------|---------------|
-| Vortex WiFi Valve | `VA` | [vortex_valve_esp](https://github.com/Vortex-Labs-git/vortex_valve_esp) |
-| Vortex Sensor Unit | `SU` | [vortex-sensor-unit](https://github.com/Vortex-Labs-git/vortex-sensor-unit) |
-| Vortex Smart (Multi)Plug | `SP` (`PU` in the MQTT doc) | [vortex-multi-plug](https://github.com/Vortex-Labs-git/vortex-multi-plug) |
+| Vortex WiFi Valve | `VA` | [vortex_valve_esp](https://github.com/Vortex-Labs-git/vortex_valve_esp/tree/v3.3) (`v3.3`) |
+| Vortex Sensor Unit | `SU` | [vortex-sensor-unit](https://github.com/Vortex-Labs-git/vortex-sensor-unit/tree/v2.0) (`v2.0`) |
+| Vortex Smart (Multi)Plug | `SP` | [vortex-multi-plug](https://github.com/Vortex-Labs-git/vortex-multi-plug/tree/v1.0) (`v1.0`) |
 
 ## Messages shared across channels
 
@@ -45,6 +45,7 @@ The same payload often travels over more than one channel. For example, a valve 
 | Plug state (`base_A`/`base_B` · `get_data`) | — | `plug_basic_data` | `plug_basic_data` on `state_data` |
 | Sensor readings | `device_basic_detail` | `sensor_unit_info` | `sensor_unit_info` on `state_data` |
 | Schedule + sensor rule | `set_valve_schedule` / `set_valve_sensor`, `set_plug_schedule` / `set_plug_sensor` | — | `set_valve_control` / `set_plug_control` on `control_data` |
+| Device errors | — | `Error` in `valve_data` / `plug_basic_data` | `valve_log`, `sensor_unit_error`, `plug_error` on `error` |
 
 ## Repository layout
 

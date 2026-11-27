@@ -2,62 +2,87 @@
 
 How the Vortex mobile app talks to a Vortex device directly over the device's own Wi-Fi network, with no WebServer involved. It's used to control a device offline and to configure it (Wi-Fi credentials, motor calibration, sensor configuration).
 
+> **Source of truth: the device firmware.** This doc describes what these branches actually do:
+>
+> | Device | Repo | Branch | Firmware version |
+> |--------|------|--------|------------------|
+> | WiFi Valve | [vortex_valve_esp](https://github.com/Vortex-Labs-git/vortex_valve_esp/tree/v3.3) | `v3.3` | 3.3.9 |
+> | Sensor Unit | [vortex-sensor-unit](https://github.com/Vortex-Labs-git/vortex-sensor-unit/tree/v2.0) | `v2.0` | 2.0.8 |
+> | Smart Plug | [vortex-multi-plug](https://github.com/Vortex-Labs-git/vortex-multi-plug/tree/v1.0) | `v1.0` | 1.0.7 |
+>
+> If the firmware changes, update this doc to match.
+
 ## Contents
 
-- [Connection establishment (all devices)](#connection-establishment-all-devices)
+- [Connection (all devices)](#connection-all-devices)
+- [Rules that apply to every message](#rules-that-apply-to-every-message)
 - [Device 01: Vortex WiFi Valve](#device-01-vortex-wifi-valve)
 - [Device 02: Vortex Sensor Unit](#device-02-vortex-sensor-unit)
 - [Device 03: Vortex Smart Plug](#device-03-vortex-smart-plug)
+- [LED indicators](#led-indicators)
 - [Quick reference](#quick-reference)
-- [Open questions](#open-questions)
 - [Changelog](#changelog)
 
 ---
 
-## Connection establishment (all devices)
+## Connection (all devices)
 
-This handshake is the same for every device. Only the returned `device_id` prefix differs (`VA`, `SU`, `SP`).
+| Item | Value |
+|------|-------|
+| Device Wi-Fi (AP) SSID | `Vortex_<device_id>`, for example `Vortex_VA202601001` |
+| Device Wi-Fi password | `CONFIG_ESP_WIFI_AP_PASSWORD` (default `12345678`) |
+| Device IP | `192.168.4.1` |
+| WebSocket URL | `ws://192.168.4.1/ws` |
+| Passkey | `CONFIG_WS_PASSKEY_VALUE` (default `12345`) |
+| Device ID prefixes | `VA` valve · `SU` sensor unit · `SP` smart plug |
+
+The device runs as an access point (AP) and a Wi-Fi client (STA) at the same time, so it can be reached directly even while it is online.
+
+> The device also serves a browser config page at `http://192.168.4.1/`. It is separate from the app protocol and not covered here.
 
 ### 1. Identify the device
 
-While the Vortex device is in **Discover** mode, the user first connects their phone to the device's Wi-Fi network.
-
-Then the user opens the Vortex app. The app checks the SSID of the connected Wi-Fi to see whether it belongs to a Vortex device. If it does, the app asks the device for its information:
+The user connects the phone to the device's Wi-Fi. The app recognises a Vortex device from the `Vortex_` SSID prefix, opens the WebSocket and sends:
 
 ```json
 {
   "event": "request_device_info",
-  "timestamp": "2025-01-15T10:30:00Z",
+  "timestamp": "2026-11-27T10:30:00+0530",
   "user_id": "uid001",
-  "passkey": "key"
+  "passkey": "12345"
 }
 ```
 
+| Field | Checked by device |
+|-------|-------------------|
+| `passkey` | **Yes.** Must equal the configured passkey. |
+| `user_id`, `timestamp` | No |
+
 ### 2. Device response
 
-The device reads the request and, if the request is authorized, responds with its information:
+If the passkey matches, the connection is marked **authorized** and the device replies:
 
 ```json
 {
   "event": "device_info",
-  "timestamp": "2025-01-15T10:30:00Z",
-  "device_id": "VA202505001"
+  "timestamp": "2026-11-27T10:30:00+0530",
+  "device_id": "VA202601001"
 }
 ```
 
-The app already knows which device IDs belong to the user, because it saves the user's devices locally at login (see [doc 1 § 2](../01-app-webserver/README.md#2-adding-devices)). On the Home screen:
+- If the passkey is wrong, the device **sends nothing back**.
+- Every other event is ignored until a valid `request_device_info` has been received.
+- `request_device_info` can be sent again at any time, for example after reconnecting.
 
-- devices in offline mode are marked with a **red** line;
-- the connected device, if it belongs to the user, is marked with a **green** line.
-
-After this the user can control the device in offline mode.
+The app already knows which device IDs belong to the user (it saves them at login, see [doc 1 § 2](../01-app-webserver/README.md#2-adding-devices)). On the Home screen, devices in offline mode are marked with a **red** line, and the connected device, if it belongs to the user, with a **green** line.
 
 ```mermaid
 sequenceDiagram
     participant App as Vortex App
-    participant Device as Vortex Device (AP)
-    Note over App,Device: Phone joins the device's Wi-Fi
-    App->>Device: request_device_info (user_id, passkey)
+    participant Device as Vortex Device (192.168.4.1)
+    Note over App,Device: Phone joins Wi-Fi "Vortex_<device_id>"
+    App->>Device: WS connect ws://192.168.4.1/ws
+    App->>Device: request_device_info (passkey)
     Device-->>App: device_info (device_id)
     App->>Device: device_basic_info
     Device-->>App: valve_data / sensor_unit_info / plug_basic_data
@@ -65,102 +90,109 @@ sequenceDiagram
 
 ---
 
+## Rules that apply to every message
+
+- **No acknowledgements.** Apart from the replies documented below, the device never answers. A bad or rejected request is only logged on the device.
+- **Key names are case-insensitive.** The firmware matches keys without regard to case (`cJSON_GetObjectItem`). Still use the exact spelling shown here.
+- **Timestamps.** The valve and plug send `YYYY-MM-DDTHH:MM:SS±hhmm`, for example `2026-11-27T10:30:00+0530`. The sensor unit sends local time with a literal `Z`, for example `2026-11-27T10:30:00Z`. The device ignores the `timestamp` the app sends.
+- **`device_id` checks.** Where a table says *"must match"*, a message with a different `device_id` is ignored.
+- **Changes that restart the device.** Changing Wi-Fi credentials, and saving a sensor configuration on the sensor unit, restart the device, so the WebSocket closes. The app must reconnect and send `request_device_info` again.
+
+---
+
 ## Device 01: Vortex WiFi Valve
 
-### User indicators (LEDs)
+The valve angle range is **0 (closed) to 90 (fully open)**.
 
-| Red LED | Green LED | State |
-|---------|-----------|-------|
-| — | Blinks every 1 s | **Discover mode.** The device tries to connect to the Wi-Fi router and acts as a Wi-Fi source (AP) at the same time. |
-| — | Blinks every 3 s | An external device is connected to the device's Wi-Fi source. |
-| — | Blinks every 5 s | Connected to the internet through the Wi-Fi router and working. |
-| On for a while, then off | — | An error was detected. |
-| Blinks every 1 s | Blinks every 5 s | OTA update mode. |
+### Read valve data
 
-### Details screen: viewing data
-
-#### 1. User opens the valve
-
-When the user taps a valve on the Home screen, the app requests the valve's data:
+**App → Device: `device_basic_info`**
 
 ```json
 {
   "event": "device_basic_info",
-  "timestamp": "2025-01-15T10:30:00Z",
+  "timestamp": "2026-11-27T10:30:00+0530",
   "data": {
     "user_id": "uid001",
-    "device_id": "VA202505001",
+    "device_id": "VA202601001",
     "device_name": "home valve"
   }
 }
 ```
 
-#### 2. Device response
+`data.device_id` must match. The other fields are ignored.
 
-The valve responds with its current data:
+**Device → App: `valve_data`**
 
 ```json
 {
   "event": "valve_data",
-  "timestamp": "2025-01-15T10:30:00Z",
-  "device_id": "VA202505001",
+  "timestamp": "2026-11-27T10:30:00+0530",
+  "device_id": "VA202601001",
   "get_controller": {
     "schedule": true,
     "sensor": false
   },
   "get_valvedata": {
     "angle": 45,
-    "is_open": true,
+    "is_open": false,
     "is_close": false
   },
   "get_limitdata": {
     "is_open_limit": true,
     "open_limit": false,
-    "is_close_limit": false,
-    "close_limit": true
+    "is_close_limit": true,
+    "close_limit": false
   },
   "Error": ""
 }
 ```
 
-### Details screen: editing data
+| Field | Type | Meaning |
+|-------|------|---------|
+| `get_controller.schedule` / `.sensor` | bool | Schedule or sensor control is active. |
+| `get_valvedata.angle` | number | Current angle, 0–90. |
+| `get_valvedata.is_open` / `.is_close` | bool | Valve is fully open or fully closed. |
+| `get_limitdata.is_open_limit` / `.is_close_limit` | bool | The open or close limit switch is fitted. |
+| `get_limitdata.open_limit` / `.close_limit` | bool | The open or close limit switch is currently pressed. |
+| `Error` | string | The current error text, or `""`. |
 
-#### 1. Valve basic data
+The valve sends `valve_data` only in reply to `device_basic_info`. To refresh, send the request again.
 
-The same Valve Details screen is used, but the user can only control the connected valve:
+### Set the valve angle
 
-- fully open / fully close;
-- set a specific angle.
-
-When the user edits the nickname or changes the angle, the app sends:
+**App → Device: `set_valve_basic`**
 
 ```json
 {
   "event": "set_valve_basic",
-  "timestamp": "2025-01-15T10:30:00Z",
-  "device_id": "VA202505001",
-  "set_controller": {
-    "schedule": false,
-    "sensor": false
-  },
+  "timestamp": "2026-11-27T10:30:00+0530",
+  "device_id": "VA202601001",
   "valve_data": {
-    "name": "MainValve01",
     "set_angle": true,
     "angle": 45
-  },
-  "ota_update": false
+  }
 }
 ```
 
-#### 2. STA-mode Wi-Fi credentials
+| Field | Used by device |
+|-------|----------------|
+| `valve_data.set_angle` (bool) | `true` moves the valve to `angle`. `false` releases manual control. |
+| `valve_data.angle` (number) | Target angle, 0–90. |
 
-**Change Wi-Fi Connection** opens a popup asking for Wi-Fi details. When the user taps **Save**, the app sends:
+- Any `set_valve_basic` over the WebSocket **turns schedule and sensor control off**, because direct control is always manual.
+- `device_id` isn't checked. Fields the server-side message carries (`name`, `set_controller`, `ota_update`) are **ignored** here.
+- No reply. Send `device_basic_info` to read the new state.
+
+### Change the valve's Wi-Fi (STA) credentials
+
+**App → Device: `set_valve_wifi`**
 
 ```json
 {
   "event": "set_valve_wifi",
-  "timestamp": "2025-01-15T10:30:00Z",
-  "device_id": "VA202505001",
+  "timestamp": "2026-11-27T10:30:00+0530",
+  "device_id": "VA202601001",
   "wifi_data": {
     "ssid": "myNetWork",
     "password": "1234"
@@ -168,25 +200,29 @@ When the user edits the nickname or changes the angle, the app sends:
 }
 ```
 
-#### 3. Motor calibration
+If the SSID or password is different from the stored one, the valve saves it and **restarts**. If both are the same, nothing happens.
 
-Tapping the motor calibration button opens the **Motor Calibration** screen. On opening, the app sends:
+### Motor calibration
+
+When the Motor Calibration screen opens:
+
+**App → Device: `get_motor_calibration`**
 
 ```json
 {
   "event": "get_motor_calibration",
-  "timestamp": "2025-01-15T10:30:00Z",
-  "device_id": "VA202604001"
+  "timestamp": "2026-11-27T10:30:00+0530",
+  "device_id": "VA202601001"
 }
 ```
 
-The device responds with its encoder data, which fills in the Motor Calibration screen:
+**Device → App: `get_motor_calibration`** (the reply uses the same event name)
 
 ```json
 {
   "event": "get_motor_calibration",
-  "timestamp": "2025-01-15T10:30:00Z",
-  "device_id": "VA202604001",
+  "timestamp": "2026-11-27T10:30:00+0530",
+  "device_id": "VA202601001",
   "encoder_data": {
     "value": 2500,
     "close_limit": 2000,
@@ -195,13 +231,17 @@ The device responds with its encoder data, which fills in the Motor Calibration 
 }
 ```
 
-The **Turn motor clockwise** and **Turn motor anticlockwise** buttons turn the valve. The user keeps tapping the button to keep the motor turning, and the app sends this on each tap:
+`value` is the current position-sensor reading. `close_limit` and `open_limit` are the stored calibration values.
+
+Each tap on **Turn clockwise** or **Turn anticlockwise**:
+
+**App → Device: `set_motor_rotation`**
 
 ```json
 {
   "event": "set_motor_rotation",
-  "timestamp": "2025-01-15T10:30:00Z",
-  "device_id": "VA202604001",
+  "timestamp": "2026-11-27T10:30:00+0530",
+  "device_id": "VA202601001",
   "set_motor": {
     "turn_clkwise": true,
     "turn_anticlkwise": false
@@ -209,21 +249,32 @@ The **Turn motor clockwise** and **Turn motor anticlockwise** buttons turn the v
 }
 ```
 
-The device answers each rotation with the same `get_motor_calibration` message as above, so the app can show the live encoder value.
+- Exactly one of the two must be `true`. Anything else is ignored.
+- Each message runs the motor for **200 ms**, then stops it and cancels manual angle control.
+- The device then replies with a fresh `get_motor_calibration` (above), so the app can show the live `value`.
 
-**Set close value** and **Set open value** record the current encoder value as the close or open limit in the app and show it in a text field. When the user taps **Save**, the app sends the recorded values:
+When the user taps **Save** after recording the close and open values:
+
+**App → Device: `set_motor_calibration`**
 
 ```json
 {
   "event": "set_motor_calibration",
-  "timestamp": "2025-01-15T10:30:00Z",
-  "device_id": "VA202604001",
+  "timestamp": "2026-11-27T10:30:00+0530",
+  "device_id": "VA202601001",
   "encoder_data": {
-    "Close_limit": 2000,
-    "Open_limit": 3500
+    "close_limit": 2000,
+    "open_limit": 3500
   }
 }
 ```
+
+- Both values must be numbers, with `0 < close_limit < open_limit`. Otherwise the message is ignored.
+- Valid values are applied immediately and saved to flash. There is no reply.
+
+| Event | `device_id` must match |
+|-------|:----------------------:|
+| `get_motor_calibration`, `set_motor_rotation`, `set_motor_calibration` | ✓ |
 
 ```mermaid
 sequenceDiagram
@@ -233,72 +284,78 @@ sequenceDiagram
     Valve-->>App: get_motor_calibration (encoder_data)
     loop each button tap
         App->>Valve: set_motor_rotation
+        Note right of Valve: motor runs 200 ms
         Valve-->>App: get_motor_calibration (encoder_data)
     end
-    App->>Valve: set_motor_calibration (Close_limit, Open_limit)
+    App->>Valve: set_motor_calibration (close_limit, open_limit)
+    Note right of Valve: saved to flash, no reply
 ```
 
 ---
 
 ## Device 02: Vortex Sensor Unit
 
-### User indicators (LEDs)
+### Sensors
 
-| LED | Pattern | State |
-|-----|---------|-------|
-| Green | Blinks every 1 s | **Discover mode.** The device tries to connect to the Wi-Fi router and acts as a Wi-Fi AP at the same time. |
-| Green | Blinks every 3 s | An external device is connected to the device's Wi-Fi AP. |
-| Green | Blinks every 5 s | Connected to the internet through Wi-Fi and working. |
-| Red | On for a while, then off | An error was detected. |
+| `sensor_id` | Sensor | Editable |
+|-------------|--------|----------|
+| `S00` | Built-in temperature (AHT10) | No |
+| `S01` | Built-in humidity (AHT10) | No |
+| `S02`–`S07` | External sensor slots | Yes: type and name |
 
-### Details screen: viewing data
+Valid `sensor_type` strings: `Temperature`, `Humidity`, `Moisture`, `pH`, `Water Level 1`, `Water Level 2`. A slot with no type configured is not reported.
 
-#### 1. User opens the sensor unit
+### Read sensor data
 
-When the user taps a sensor unit on the Home screen, the app requests its data:
+**App → Device: `device_basic_info`**
 
 ```json
 {
   "event": "device_basic_info",
-  "timestamp": "2025-01-15T10:30:00Z",
+  "timestamp": "2026-11-27T10:30:00Z",
   "data": {
     "user_id": "uid001",
-    "device_id": "SU202505001",
+    "device_id": "SU202605001",
     "device_name": "garden 1"
   }
 }
 ```
 
-#### 2. Device response
+`data.device_id` must match.
 
-The sensor unit responds with its current data:
+**Device → App: `sensor_unit_info`**
 
 ```json
 {
   "event": "sensor_unit_info",
-  "device_id": "SU202601003",
-  "device_name": "garden 1",
-  "timestamp": "2026-02-10T20:50:12+00:00",
-  "no_sensors": "3",
+  "device_id": "SU202605001",
+  "device_name": "device name",
+  "timestamp": "2026-11-27T10:30:00Z",
+  "no_sensors": 3,
   "data": [
-    { "sensor_id": "S00", "sensor_type": "Temperature", "sensor_name": "Temp 1", "sensor_value": "25" },
-    { "sensor_id": "S01", "sensor_type": "Humidity", "sensor_name": "Hum 1", "sensor_value": "25" },
-    { "sensor_id": "S03", "sensor_type": "Moisture", "sensor_name": "plant A", "sensor_value": "30" }
+    { "sensor_id": "S00", "sensor_type": "Temperature", "sensor_name": "Inbuild Temp", "sensor_value": 25.4 },
+    { "sensor_id": "S01", "sensor_type": "Humidity", "sensor_name": "inbuild humidity", "sensor_value": 61.2 },
+    { "sensor_id": "S03", "sensor_type": "Moisture", "sensor_name": "plant A", "sensor_value": 30 }
   ]
 }
 ```
 
-### Details screen: editing data
+| Field | Type | Notes |
+|-------|------|-------|
+| `device_name` | string | Always the literal `"device name"`. The unit doesn't store its own name, so the app should use the name it saved locally. |
+| `no_sensors` | **number** | Number of entries in `data`. |
+| `data[]` | array | `S00` and `S01` always, then each external sensor that is configured and working. |
+| `data[].sensor_value` | **number** | |
 
-#### 1. STA-mode Wi-Fi credentials
+### Change the unit's Wi-Fi (STA) credentials
 
-**Change Wi-Fi Connection** opens a popup asking for Wi-Fi details. When the user taps **Save**, the app sends:
+**App → Device: `set_device_wifi`**
 
 ```json
 {
   "event": "set_device_wifi",
-  "timestamp": "2025-01-15T10:30:00Z",
-  "device_id": "SU202505001",
+  "timestamp": "2026-11-27T10:30:00Z",
+  "device_id": "SU202605001",
   "wifi_data": {
     "ssid": "myNetWork",
     "password": "1234"
@@ -306,91 +363,94 @@ The sensor unit responds with its current data:
 }
 ```
 
-#### 2. Sensor configuration
+If the credentials are different from the stored ones, the unit saves them and **restarts**.
 
-Tapping **Sensor Configuration** opens the Sensor Configuration screen. On opening, the app sends:
+### Sensor configuration
+
+When the Sensor Configuration screen opens:
+
+**App → Device: `get_sensor_config`**
 
 ```json
 {
   "event": "get_sensor_config",
-  "timestamp": "2025-01-15T10:30:00Z",
-  "device_id": "SU202505001"
+  "timestamp": "2026-11-27T10:30:00Z",
+  "device_id": "SU202605001"
 }
 ```
 
-The sensor unit responds with its configuration, which fills in the screen:
+**Device → App: `get_sensor_config`** (the reply uses the same event name)
 
 ```json
 {
   "event": "get_sensor_config",
-  "timestamp": "2025-01-15T10:30:00Z",
-  "device_id": "SU202505001",
-  "no_sensors": "3",
+  "device_id": "SU202605001",
+  "timestamp": "2026-11-27T10:30:00Z",
+  "no_sensors": 3,
   "sensor_data": [
-    { "sensor_id": "S00", "sensor_type": "Temperature", "sensor_name": "In-build Temp" },
+    { "sensor_id": "S00", "sensor_type": "Temperature", "sensor_name": "In-build Temparature" },
     { "sensor_id": "S01", "sensor_type": "Humidity", "sensor_name": "In-build Humidity" },
-    { "sensor_id": "S03", "sensor_type": "Temperature", "sensor_name": "Temp 2" }
+    { "sensor_id": "S03", "sensor_type": "Moisture", "sensor_name": "plant A" }
   ]
 }
 ```
 
-The user can change each sensor's type from a dropdown and edit its name. The first two sensors are built in and can't be edited. After the changes, the user taps **Save** and the app sends:
+The built-in `S00` and `S01` are always listed first, then every configured external slot. The configuration is listed whether or not the sensor is currently working.
+
+The user picks a type for each external slot from a dropdown and can edit its name. On **Save**:
+
+**App → Device: `set_sensor_config`**
 
 ```json
 {
   "event": "set_sensor_config",
-  "timestamp": "2025-01-15T10:30:00Z",
-  "device_id": "SU202505001",
-  "no_sensors": "3",
+  "timestamp": "2026-11-27T10:30:00Z",
+  "device_id": "SU202605001",
+  "no_sensors": 2,
   "sensor_data": [
-    { "sensor_id": "S00", "sensor_type": "Temperature", "sensor_name": "In-build Temp" },
-    { "sensor_id": "S01", "sensor_type": "Humidity", "sensor_name": "In-build Humidity" },
-    { "sensor_id": "S03", "sensor_type": "Temperature", "sensor_name": "Temp 2" }
+    { "sensor_id": "S03", "sensor_type": "Moisture", "sensor_name": "plant A" },
+    { "sensor_id": "S04", "sensor_type": "Temperature", "sensor_name": "Temp 2" }
   ]
 }
 ```
+
+- `device_id` must match.
+- `no_sensors` (number or string) limits how many `sensor_data` entries are read.
+- Each entry needs string `sensor_id`, `sensor_type` and `sensor_name`. Only `S02`–`S07` are applied, so `S00` and `S01` are ignored and can be sent or left out.
+- **The message replaces the whole external configuration.** Any slot not in the list is cleared. Send every external sensor you want to keep.
+- If at least one slot was applied, the configuration is saved and the unit **restarts**. If none were valid, nothing changes.
 
 ---
 
 ## Device 03: Vortex Smart Plug
 
-### User indicators (LEDs)
+The plug has two outlets, `base_A` and `base_B`. On the single-outlet variant, `base_B` is still present in replies but is ignored in commands.
 
-| Red LED | Green LED | State |
-|---------|-----------|-------|
-| — | Blinks every 1 s | **Discover mode.** The device tries to connect to the Wi-Fi router and acts as a Wi-Fi source (AP) at the same time. |
-| — | Blinks every 3 s | An external device is connected to the device's Wi-Fi source. |
-| — | Blinks every 5 s | Connected to the internet through the Wi-Fi router and working. |
-| On for a while, then off | — | An error was detected. |
-| Blinks every 1 s | Blinks every 5 s | OTA update mode. |
+### Read plug data
 
-### Details screen: viewing data
-
-#### 1. User opens the plug
-
-When the user taps a plug on the Home screen, the app requests the device's data:
+**App → Device: `device_basic_info`**
 
 ```json
 {
   "event": "device_basic_info",
-  "timestamp": "2025-01-15T10:30:00Z",
+  "timestamp": "2026-11-27T10:30:00+0530",
   "data": {
     "user_id": "uid001",
-    "device_id": "SP202505001",
+    "device_id": "SP202601001",
     "device_name": "home plug"
   }
 }
 ```
 
-#### 2. Device response
+`data.device_id` must match.
 
-The plug responds with its current data for both outlets (`base_A`, `base_B`):
+**Device → App: `plug_basic_data`**
 
 ```json
 {
   "event": "plug_basic_data",
-  "timestamp": "2025-01-15T10:30:00Z",
-  "device_id": "SP202604001",
+  "timestamp": "2026-11-27T10:30:00+0530",
+  "device_id": "SP202601001",
   "base_A": {
     "get_controller": {
       "schedule": true,
@@ -400,7 +460,7 @@ The plug responds with its current data for both outlets (`base_A`, `base_B`):
       "name": "plug_1",
       "state": true
     },
-    "get_current": 45
+    "get_current": 0.45
   },
   "base_B": {
     "get_controller": {
@@ -408,46 +468,39 @@ The plug responds with its current data for both outlets (`base_A`, `base_B`):
       "sensor": false
     },
     "get_data": {
-      "name": "sensor",
+      "name": "plug_2",
       "state": false
     },
-    "get_current": 45
+    "get_current": 0
   },
   "Error": ""
 }
 ```
 
-### Details screen: editing data
+| Field | Type | Meaning |
+|-------|------|---------|
+| `get_controller.schedule` / `.sensor` | bool | Schedule or sensor control is active on this outlet. |
+| `get_data.name` | string | Outlet name, stored on the plug. |
+| `get_data.state` | bool | Relay on or off. |
+| `get_current` | number | Measured current. |
+| `Error` | string | `""` when there are no errors. Otherwise `"baseA: <msg>, baseB: <msg>"`. |
 
-#### 1. Switch basic data
+### Switch outlets / rename
 
-The same Details screen is used, but the user can only control the connected device:
-
-- ON / OFF control;
-- set schedule.
-
-When the user edits the nickname or changes an outlet's state, the app sends:
+**App → Device: `set_plug_basic`**
 
 ```json
 {
   "event": "set_plug_basic",
-  "timestamp": "2025-01-15T10:30:00Z",
-  "device_id": "SP202604001",
+  "timestamp": "2026-11-27T10:30:00+0530",
+  "device_id": "SP202601001",
   "base_A": {
-    "set_controller": {
-      "schedule": false,
-      "sensor": false
-    },
     "set_data": {
       "name": "plug_1",
       "state": true
     }
   },
   "base_B": {
-    "set_controller": {
-      "schedule": false,
-      "sensor": false
-    },
     "set_data": {
       "name": "plug_2",
       "state": false
@@ -456,15 +509,20 @@ When the user edits the nickname or changes an outlet's state, the app sends:
 }
 ```
 
-#### 2. STA-mode Wi-Fi credentials
+- Each outlet is optional; only the bases included are changed.
+- For each included base, **schedule and sensor control are turned off** (direct control is manual). Changing `state` also disables that outlet's saved schedule.
+- `name` (string) renames the outlet. An empty `name` is ignored for `base_B`.
+- `set_controller` is ignored here, and `device_id` isn't checked. There is no reply.
 
-**Change Wi-Fi Connection** opens a popup asking for Wi-Fi details. When the user taps **Save**, the app sends:
+### Change the plug's Wi-Fi (STA) credentials
+
+**App → Device: `set_plug_wifi`**
 
 ```json
 {
   "event": "set_plug_wifi",
-  "timestamp": "2025-01-15T10:30:00Z",
-  "device_id": "SP202505001",
+  "timestamp": "2026-11-27T10:30:00+0530",
+  "device_id": "SP202601001",
   "wifi_data": {
     "ssid": "myNetWork",
     "password": "1234"
@@ -472,44 +530,46 @@ When the user edits the nickname or changes an outlet's state, the app sends:
 }
 ```
 
+If the credentials are different from the stored ones, the plug saves them and **restarts**.
+
+---
+
+## LED indicators
+
+All three devices use the same patterns. Blink times are *on / off*.
+
+| Red LED | Green LED | State |
+|---------|-----------|-------|
+| — | Blinks 500 ms / 500 ms | **Discover mode.** Trying to connect to the router, with the device AP active. |
+| — | Blinks 500 ms / 2 s | A phone or other client is connected to the device AP. |
+| — | Blinks 500 ms / 5 s | Connected to the router and online. |
+| Blinks 1 s / 1 s | (unchanged) | OTA firmware update in progress. |
+| On | — | **Valve only:** a valve move failed. Turns off after the next successful move. The sensor unit and plug don't use the red LED for errors. |
+
+At power-on both LEDs light briefly during the self-test.
+
 ---
 
 ## Quick reference
 
-| Event | Direction | Valve | Sensor Unit | Smart Plug |
-|-------|-----------|:-----:|:-----------:|:----------:|
-| `request_device_info` | App → Device | ✓ | ✓ | ✓ |
-| `device_info` | Device → App | ✓ | ✓ | ✓ |
-| `device_basic_info` | App → Device | ✓ | ✓ | ✓ |
-| `valve_data` | Device → App | ✓ | | |
-| `sensor_unit_info` | Device → App | | ✓ | |
-| `plug_basic_data` | Device → App | | | ✓ |
-| `set_valve_basic` | App → Device | ✓ | | |
-| `set_plug_basic` | App → Device | | | ✓ |
-| `set_valve_wifi` / `set_device_wifi` / `set_plug_wifi` | App → Device | ✓ | ✓ | ✓ |
-| `get_motor_calibration` | both ways | ✓ | | |
-| `set_motor_rotation` | App → Device | ✓ | | |
-| `set_motor_calibration` | App → Device | ✓ | | |
-| `get_sensor_config` | both ways | | ✓ | |
-| `set_sensor_config` | App → Device | | ✓ | |
-
----
-
-## Open questions
-
-**Fixed while converting.** JSON syntax only: trailing commas removed, missing commas and quotes added, and arrays written inside quotes shown as real JSON arrays. Field names were kept exactly as in the source.
-
-1. **Connection details not stated:** the device's AP IP address, WebSocket port and path, the SSID pattern the app looks for, and how `passkey` is generated and checked.
-2. **Arrays as strings?** `sensor_unit_info.data` and `sensor_data` were quoted in the source. Confirm whether they're sent as real arrays or as JSON-encoded strings.
-3. **Wi-Fi event names differ per device:** `set_valve_wifi`, `set_device_wifi`, `set_plug_wifi`.
-4. **Sensor Unit LED table** uses the older layout (no OTA row). Is the OTA pattern the same as on the valve and plug?
-5. **Replies not stated:** what the device sends back after `set_valve_basic`, `set_plug_basic`, the `set_*_wifi` messages, `set_motor_calibration` and `set_sensor_config`, and the error format when a request is not authorized.
-6. **Casing:** `Close_limit` / `Open_limit` in `set_motor_calibration` vs `close_limit` / `open_limit` in `get_motor_calibration`; also `Error` with a capital E.
-7. **Plug device IDs:** `SP…` is used here, but the MQTT doc uses `PU…`.
-8. **Example IDs:** the `sensor_unit_info` example uses `SU202601003`, while the request was for `SU202505001`.
+| Event | Direction | Valve | Sensor Unit | Smart Plug | Reply |
+|-------|-----------|:-----:|:-----------:|:----------:|-------|
+| `request_device_info` | App → Device | ✓ | ✓ | ✓ | `device_info` (only if the passkey is OK) |
+| `device_basic_info` | App → Device | ✓ | ✓ | ✓ | `valve_data` / `sensor_unit_info` / `plug_basic_data` |
+| `set_valve_basic` | App → Device | ✓ | | | — |
+| `set_plug_basic` | App → Device | | | ✓ | — |
+| `set_valve_wifi` | App → Device | ✓ | | | — (restarts) |
+| `set_device_wifi` | App → Device | | ✓ | | — (restarts) |
+| `set_plug_wifi` | App → Device | | | ✓ | — (restarts) |
+| `get_motor_calibration` | App → Device | ✓ | | | `get_motor_calibration` |
+| `set_motor_rotation` | App → Device | ✓ | | | `get_motor_calibration` |
+| `set_motor_calibration` | App → Device | ✓ | | | — |
+| `get_sensor_config` | App → Device | | ✓ | | `get_sensor_config` |
+| `set_sensor_config` | App → Device | | ✓ | | — (restarts) |
 
 ## Changelog
 
 | Date | Change |
 |------|--------|
-| 2026-11-27 | Converted from the Google Doc to Markdown. Added Smart Plug and the new LED table. |
+| 2026-11-27 | Rewritten to match the firmware (valve `v3.3`, sensor unit `v2.0`, plug `v1.0`). Added connection details, types, validation rules and restart behaviour. Updated the Wi-Fi events, the sensor unit's `no_sensors`/`sensor_value` (numbers) and `device_name`, the lowercase calibration keys and the LED patterns. |
+| 2026-11-27 | Converted from the Google Doc to Markdown. |
