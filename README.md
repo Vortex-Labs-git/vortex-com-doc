@@ -23,6 +23,27 @@ flowchart LR
 | 2 | [App ↔ Device (direct)](docs/02-app-device/README.md) | Vortex App and Vortex Device | WebSocket |
 | 3 | [WebServer ↔ Device](docs/03-webserver-device/README.md) | WebServer and Vortex Devices | MQTT |
 
+## Devices
+
+| Device | ID prefix | Firmware repo |
+|--------|-----------|---------------|
+| Vortex WiFi Valve | `VA` | [vortex_valve_esp](https://github.com/Vortex-Labs-git/vortex_valve_esp) |
+| Vortex Sensor Unit | `SU` | [vortex-sensor-unit](https://github.com/Vortex-Labs-git/vortex-sensor-unit) |
+| Vortex Smart (Multi)Plug | `SP` (`PU` in the MQTT doc) | [vortex-multi-plug](https://github.com/Vortex-Labs-git/vortex-multi-plug) |
+
+## Messages shared across channels
+
+The same payload often travels over more than one channel. For example, a valve edit goes App → WebServer over REST, then WebServer → Device over MQTT.
+
+| Payload | 1 · App ↔ Server | 2 · App ↔ Device | 3 · Server ↔ Device |
+|---------|------------------|------------------|---------------------|
+| `set_valve_basic` | REST `control_device.php` | WebSocket | `wifi_valve/…/cmd_data` |
+| `set_plug_basic` | REST `control_plug.php` | WebSocket | `smart_plug/…/cmd_data` |
+| Valve state (`get_controller`, `get_valvedata`, `get_limitdata`) | — | `valve_data` | `valve_basic_data` on `state_data` |
+| Plug state (`base_A`/`base_B` · `get_data`) | — | `plug_basic_data` | `plug_basic_data` on `state_data` |
+| Sensor readings | `device_basic_detail` | `sensor_unit_info` | `sensor_unit_info` on `state_data` |
+| Schedule + sensor rule | `set_valve_schedule` / `set_valve_sensor`, `set_plug_schedule` / `set_plug_sensor` | — | `set_valve_control` / `set_plug_control` on `control_data` |
+
 ## Repository layout
 
 ```
@@ -43,3 +64,5 @@ same folder (for example `endpoints.md`, `messages.md`, `errors.md`) and linked 
 - Keep field names, types and units in tables: `| Field | Type | Required | Description |`.
 - Use Mermaid `sequenceDiagram` blocks for message flows; GitHub renders them.
 - Record breaking protocol changes in the Changelog section of the affected doc.
+- Each doc ends with **Open questions**: gaps or inconsistencies found in the spec that still need a decision.
+- UI screenshots will be added later, under `docs/<doc>/images/`.
