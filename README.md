@@ -23,6 +23,8 @@ flowchart LR
 | 2 | [App ↔ Device (direct)](docs/02-app-device/README.md) | Vortex App and Vortex Device | WebSocket |
 | 3 | [WebServer ↔ Device](docs/03-webserver-device/README.md) | WebServer and Vortex Devices | MQTT |
 
+See also the [firmware check](docs/firmware-check.md): docs 2 and 3 compared against the device firmware.
+
 ## Devices
 
 | Device | ID prefix | Firmware repo |
