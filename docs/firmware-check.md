@@ -14,6 +14,20 @@ When one of these branches changes, re-check docs 2 and 3 against it and update 
 
 ---
 
+## `error` topic migration
+
+Doc 3 defines one [standard device log](03-webserver-device/README.md#error-topic-device-log-standard-for-all-devices) for the `error` topic. Firmware status:
+
+| Device | `event` | Current firmware | Still to do |
+|--------|---------|------------------|-------------|
+| WiFi Valve `v3.3` | `valve_log` | ✅ Format, levels and `info` events. Buffered while offline. | Repeat an active `error` every 5 s, sent directly and not buffered. Let active errors bypass the 1-hour duplicate filter. |
+| Sensor Unit `v2.0` | `sensor_unit_log` | ❌ Old `sensor_unit_error` with an `error[]` list, every 5 s while errors exist | Implement the device log. Prefix `msg` with the sensor id (`S04: …`). |
+| Smart Plug `v1.0` | `plug_log` | ❌ Old `plug_error` with an `error` string, every 5 s, always | Implement the device log. Prefix `msg` with the outlet (`baseA: …`). |
+
+The topic name stays `…/error`, so the WebServer's subscriptions don't change. The server's handler for that topic must read `level` and `msg` instead of `error`. Until the sensor unit and plug are updated, it must handle both the old and the new format.
+
+---
+
 ## Known firmware issues
 
 These were found while reading the code. The docs describe the intended behaviour; these are the places where the code doesn't achieve it.

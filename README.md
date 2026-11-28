@@ -45,7 +45,7 @@ The same payload often travels over more than one channel. For example, a valve 
 | Plug state (`base_A`/`base_B` · `get_data`) | — | `plug_basic_data` | `plug_basic_data` on `state_data` |
 | Sensor readings | `device_basic_detail` | `sensor_unit_info` | `sensor_unit_info` on `state_data` |
 | Schedule + sensor rule | `set_valve_schedule` / `set_valve_sensor`, `set_plug_schedule` / `set_plug_sensor` | — | `set_valve_control` / `set_plug_control` on `control_data` |
-| Device errors | — | `Error` in `valve_data` / `plug_basic_data` | `valve_log`, `sensor_unit_error`, `plug_error` on `error` |
+| Device errors | — | `Error` in `valve_data` / `plug_basic_data` | Device log on `error`: `valve_log` / `sensor_unit_log` / `plug_log`, with `level` = `info` / `warn` / `error` |
 
 ## Repository layout
 

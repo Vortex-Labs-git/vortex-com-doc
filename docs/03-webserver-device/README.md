@@ -11,12 +11,15 @@ How the Vortex WebServer and Vortex devices talk through the MQTT broker. Device
 > | Smart Plug | [vortex-multi-plug](https://github.com/Vortex-Labs-git/vortex-multi-plug/tree/v1.0) | `v1.0` | 1.0.7 |
 >
 > If the firmware changes, update this doc to match.
+>
+> **One exception:** the [`error` topic](#error-topic-device-log-standard-for-all-devices) is an agreed **standard** that the firmware doesn't fully follow yet. Each device section says what its firmware currently does.
 
 ## Contents
 
 - [Broker & connection](#broker--connection)
 - [Topic overview](#topic-overview)
 - [Rules for the WebServer](#rules-for-the-webserver)
+- [`error` topic: device log (standard for all devices)](#error-topic-device-log-standard-for-all-devices)
 - [Device 01: Vortex WiFi Valve](#device-01-vortex-wifi-valve)
 - [Device 02: Vortex Sensor Unit](#device-02-vortex-sensor-unit)
 - [Device 03: Vortex Smart MultiPlug](#device-03-vortex-smart-multiplug)
@@ -54,7 +57,7 @@ vortex_device/{device_type}/{device_id}/{channel}
 |-------------|-----------|:-----:|:-----------:|:----:|
 | `status` | Device → Server | ✓ every 5 s | ✓ every 5 s | ✓ every 5 s |
 | `state_data` | Device → Server | ✓ every 5 s | ✓ every 5 s | ✓ every 5 s |
-| `error` | Device → Server | ✓ log entries, when they occur | ✓ every 5 s, only while errors exist | ✓ every 5 s, always |
+| `error` | Device → Server | ✓ device log ([standard](#error-topic-device-log-standard-for-all-devices)) | ✓ device log ([standard](#error-topic-device-log-standard-for-all-devices)) | ✓ device log ([standard](#error-topic-device-log-standard-for-all-devices)) |
 | `cmd_data` | Server → Device | ✓ | ✓ | ✓ |
 | `control_data` | Server → Device | ✓ | — | ✓ |
 
@@ -65,6 +68,65 @@ vortex_device/{device_type}/{device_id}/{channel}
 3. **Use real JSON arrays and objects**, never JSON-encoded strings.
 4. **Key names are case-insensitive** on the device, but use the spelling shown.
 5. **Timestamps.** The valve and plug send `YYYY-MM-DDTHH:MM:SS±hhmm` (for example `2026-11-27T10:30:00+0530`). The sensor unit sends local time with a literal `Z`. For `sensor_data.last_seen`, send `YYYY-MM-DDTHH:MM:SS` or `YYYY-MM-DD HH:MM:SS`.
+
+## `error` topic: device log (standard for all devices)
+
+All three devices use the **same topic and the same message format** for errors and events:
+
+```
+vortex_device/{device_type}/{device_id}/error
+```
+
+The topic name is unchanged, so the WebServer's subscriptions stay as they are.
+
+### Message
+
+```json
+{
+  "event": "valve_log",
+  "timestamp": "2026-11-27T10:29:41+0530",
+  "device_id": "VA202601001",
+  "level": "error",
+  "msg": "Failed to set angle to 45, error code: 2"
+}
+```
+
+| Field | Type | Value |
+|-------|------|-------|
+| `event` | string | `valve_log` (valve) · `sensor_unit_log` (sensor unit) · `plug_log` (smart plug) |
+| `timestamp` | string | When the event happened. For a repeated active error, the time of that report. Format as in [Rules for the WebServer](#rules-for-the-webserver). |
+| `device_id` | string | The device id |
+| `level` | string | **Exactly one of `"info"`, `"warn"` or `"error"`** (see below) |
+| `msg` | string | Human-readable text, at most 127 characters |
+
+### `level` values
+
+| `level` | Meaning | How often it is sent | Examples |
+|---------|---------|----------------------|----------|
+| `"info"` | A normal event worth recording | **Once** per event | `Powered on (v3.3.9)` · `Valve opened` · `Schedule mode on` · `Firmware update done: v3.3.9` |
+| `"warn"` | Something unusual that doesn't stop the device working | **Once** per event | *(not used by any device yet)* |
+| `"error"` | A fault: the device can't do its job correctly | **Every 5 s while the fault is active.** A one-off error is sent once. | Active fault: `Failed to set angle to 45, error code: 2` · `S04: invalid ADC pin` · `baseA: overcurrent`. One-off: `Restarted after crash (v3.3.9)` · `Firmware update to v3.3.9 failed: <err>` |
+
+### Sending rules
+
+1. **`info` and `warn` are sent once.**
+   - While MQTT is offline, up to 20 entries are buffered, and the oldest is dropped when the buffer is full.
+   - The buffer survives a restart or crash, but not a power cut. It is sent on reconnect.
+   - The same text again within 1 hour is dropped.
+2. **`error` is repeated while active.**
+   - The first report is buffered like an event, so it isn't lost while offline.
+   - While the error is still active, the device publishes it again **every 5 s**, together with `status` and `state_data`. These repeats are sent directly, only while MQTT is connected, and never go into the buffer.
+   - Each active error is repeated separately.
+   - **One-off errors** (an abnormal restart, a failed firmware update) are not an ongoing fault, so they are sent once, like `info`.
+3. **Error solved.** The device simply stops repeating it. The WebServer treats an error as **solved when no repeat has arrived for 15 s** (3 publish cycles).
+4. **Saying which part has the error.** The sensor unit starts `msg` with the sensor id (`"S04: …"`). The plug starts it with the outlet (`"baseA: …"`, `"baseB: …"`). The valve has no prefix.
+
+### WebServer handling
+
+Server-side storage will be designed later. The intended behaviour is:
+- store `info` and `warn` entries as device history;
+- for `error`, store the first report and keep an "active errors" list, refreshed by the repeats;
+- clear an entry from that list after 15 s without a repeat.
 
 ---
 
@@ -123,27 +185,18 @@ There is no error field here. Errors go to the `error` topic.
 
 ### `error`: device → server, device log
 
-The valve keeps a **device log** and sends each entry once on this topic:
+Uses the [standard device log](#error-topic-device-log-standard-for-all-devices) with `"event": "valve_log"`.
 
-```json
-{
-  "event": "valve_log",
-  "timestamp": "2026-11-27T10:29:41+0530",
-  "device_id": "VA202601001",
-  "level": "error",
-  "msg": "Failed to set angle to 45, error code: 2"
-}
-```
+| Level | Events the valve logs | Example `msg` |
+|-------|-----------------------|---------------|
+| `info` | Boot and restart reason | `Powered on (v3.3.9)` · `Restarted: WiFi updated (v3.3.9)` · `Restarted: WiFi offline 20 min (v3.3.9)` |
+| `info` | Valve moved | `Valve opened` · `Valve closed` · `Valve set to 45°` |
+| `info` | Settings saved | `Schedule mode on` · `Schedule cleared` · `Mon 08:00-08:20 90°, Daily 18:00-18:20 45°` · `WiFi updated: SSID x` · `Motor calibration updated: close 2000, open 3500` |
+| `info` | Firmware update | `Firmware update started: v3.3.8 -> v3.3.9` · `Firmware update done: v3.3.9` |
+| `error` | Fault | `Failed to set angle to 45, error code: 2` · `Pot not detected ! ....` · `Pot out of range: 4095` |
+| `error` | Abnormal restart, firmware update failed | `Restarted after crash (v3.3.9)` (also `watchdog`, `low power`) · `Firmware update to v3.3.9 failed: <err>` |
 
-| Field | Type | Meaning |
-|-------|------|---------|
-| `timestamp` | string | When the event **happened**, not when it was sent. |
-| `level` | string | `"error"`, `"warn"` or `"info"` |
-| `msg` | string | Up to 127 characters. |
-
-- Up to 20 unsent entries are buffered, oldest dropped first. They survive a software restart and are sent once MQTT is connected.
-- The same error is logged once; it is logged again only after it has cleared.
-- Example messages: `Powered on (v3.3.9)`, `Restarted: <reason> (v3.3.9)`, `Firmware update started: v3.3.8 -> v3.3.9`, `Firmware update done: v3.3.9`, `Firmware update to v3.3.9 failed: <err>`, `Motor calibration updated: close 2000, open 3500`, `Schedule mode on`, `Schedule cleared`, `WiFi updated: SSID <ssid>`, `Pot not detected ! ....`, `Failed to set angle to 45, error code: 2`.
+> **Firmware status (`v3.3`):** the message format and the `info` events are implemented. **Not yet:** repeating an active `error` every 5 s. Today each error is sent once, and again only after it has cleared and come back, or after 1 hour.
 
 ### `cmd_data`: server → device
 
@@ -275,22 +328,34 @@ Base topic: `vortex_device/sensor_unit/{device_id}/`. The sensor unit subscribes
 
 `S00` and `S01` are always included. External sensors are included only when they are configured and working. External sensors are configured from the app over the direct WebSocket ([doc 2](../02-app-device/README.md#sensor-configuration)).
 
-### `error`: device → server, every 5 s while errors exist
+### `error`: device → server, device log
+
+Uses the [standard device log](#error-topic-device-log-standard-for-all-devices) with `"event": "sensor_unit_log"`. `msg` starts with the sensor id:
 
 ```json
 {
-  "event": "sensor_unit_error",
+  "event": "sensor_unit_log",
   "timestamp": "2026-11-27T10:30:00Z",
   "device_id": "SU202605001",
-  "error": [
-    { "sensor_id": "S04", "error": "invalid ADC pin" }
-  ]
+  "level": "error",
+  "msg": "S04: invalid ADC pin"
 }
 ```
 
-- `error` lists **only the sensors that currently have an error**.
-- The message isn't published at all when the list is empty.
-- An AHT10 error is listed under both `S00` and `S01`.
+An error on the built-in AHT10 is reported for `S00` (temperature) and `S01` (humidity).
+
+> **Firmware status (`v2.0`):** **not implemented yet.** The firmware still sends the old format: every 5 s, only while an error exists, with one entry per faulty sensor and no `level`.
+>
+> ```json
+> {
+>   "event": "sensor_unit_error",
+>   "timestamp": "2026-11-27T10:30:00Z",
+>   "device_id": "SU202605001",
+>   "error": [
+>     { "sensor_id": "S04", "error": "invalid ADC pin" }
+>   ]
+> }
+> ```
 
 ### `cmd_data`: server → device
 
@@ -366,18 +431,30 @@ The plug has two outlets, `base_A` and `base_B`. On the **single-outlet** varian
 | `get_data.state` | bool | Relay on or off. |
 | `get_current` | number | Measured current. |
 
-### `error`: device → server, every 5 s
+### `error`: device → server, device log
+
+Uses the [standard device log](#error-topic-device-log-standard-for-all-devices) with `"event": "plug_log"`. `msg` starts with the outlet:
 
 ```json
 {
-  "event": "plug_error",
+  "event": "plug_log",
   "timestamp": "2026-11-27T10:30:00+0530",
   "device_id": "SP202601001",
-  "error": "baseA: , baseB: "
+  "level": "error",
+  "msg": "baseA: overcurrent"
 }
 ```
 
-This message is **always** published. `error` is always in the form `"baseA: <msg>, baseB: <msg>"`, so a value with both parts empty means no error.
+> **Firmware status (`v1.0`):** **not implemented yet.** The firmware still sends the old format: every 5 s, always, with both outlets in one string and no `level`. A value with both parts empty means no error.
+>
+> ```json
+> {
+>   "event": "plug_error",
+>   "timestamp": "2026-11-27T10:30:00+0530",
+>   "device_id": "SP202601001",
+>   "error": "baseA: , baseB: "
+> }
+> ```
 
 ### `cmd_data`: server → device
 
@@ -508,9 +585,9 @@ sequenceDiagram
     loop every 5 s
         Device->>Broker: PUBLISH .../status
         Device->>Broker: PUBLISH .../state_data
-        Device->>Broker: PUBLISH .../error (plug always, sensor unit only if errors)
+        Device->>Broker: PUBLISH .../error (level "error", repeated while active)
     end
-    Device->>Broker: PUBLISH .../error (valve_log, when logged)
+    Device->>Broker: PUBLISH .../error (level "info" / "warn", once per event)
     Broker->>Server: status / state_data / error
 
     Server->>Broker: PUBLISH .../cmd_data (full message)
@@ -523,5 +600,6 @@ sequenceDiagram
 
 | Date | Change |
 |------|--------|
+| 2026-11-28 | `error` topic standardised as the device log (`*_log` with `level` = `info` / `warn` / `error`) for all devices. Active errors are repeated every 5 s, and the server treats an error as solved after 15 s without a repeat. Topic name unchanged. Firmware status noted per device. |
 | 2026-11-27 | Rewritten to match the firmware (valve `v3.3`, sensor unit `v2.0`, plug `v1.0`). Added broker settings and rules for the server. Valve: `error` is now `valve_log`, `status` gains `bin_version`, `state_data` has no `Error`. Sensor unit: plain `S00` ids, numeric values, error list only while errors exist, `cmd_data` handles OTA only. Plug: `SP` id prefix, schedule and sensor-rule semantics. |
 | 2026-11-27 | Converted from the Google Doc to Markdown. |
