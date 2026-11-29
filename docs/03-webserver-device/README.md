@@ -12,7 +12,7 @@ How the Vortex WebServer and Vortex devices talk through the MQTT broker. Device
 >
 > If the firmware changes, update this doc to match.
 >
-> **One exception:** the [`error` topic](#error-topic-device-log-standard-for-all-devices) is an agreed **standard** that the firmware doesn't fully follow yet. Each device section says what its firmware currently does.
+> **One exception:** the [`error` topic](#error-topic-device-log-standard-for-all-devices) is a **standard** for all devices, taken from the valve firmware. The sensor unit and plug firmware don't follow it yet. Each device section says what its firmware currently does.
 
 ## Contents
 
@@ -71,7 +71,7 @@ vortex_device/{device_type}/{device_id}/{channel}
 
 ## `error` topic: device log (standard for all devices)
 
-All three devices use the **same topic and the same message format** for errors and events:
+All three devices use the **same topic and the same message format** for errors and events. The method below is taken from the WiFi Valve firmware (`v3.3`, commit `bac1074`), which is the reference implementation.
 
 ```
 vortex_device/{device_type}/{device_id}/error
@@ -84,7 +84,7 @@ The topic name is unchanged, so the WebServer's subscriptions stay as they are.
 ```json
 {
   "event": "valve_log",
-  "timestamp": "2026-11-27T10:29:41+0530",
+  "timestamp": "2026-11-29T10:29:41+0530",
   "device_id": "VA202601001",
   "level": "error",
   "msg": "Failed to set angle to 45, error code: 2"
@@ -94,39 +94,37 @@ The topic name is unchanged, so the WebServer's subscriptions stay as they are.
 | Field | Type | Value |
 |-------|------|-------|
 | `event` | string | `valve_log` (valve) · `sensor_unit_log` (sensor unit) · `plug_log` (smart plug) |
-| `timestamp` | string | When the event happened. For a repeated active error, the time of that report. Format as in [Rules for the WebServer](#rules-for-the-webserver). |
+| `timestamp` | string | When the event **happened**, not when it was sent. Format as in [Rules for the WebServer](#rules-for-the-webserver). |
 | `device_id` | string | The device id |
 | `level` | string | **Exactly one of `"info"`, `"warn"` or `"error"`** (see below) |
 | `msg` | string | Human-readable text, at most 127 characters |
 
 ### `level` values
 
-| `level` | Meaning | How often it is sent | Examples |
-|---------|---------|----------------------|----------|
-| `"info"` | A normal event worth recording | **Once** per event | `Powered on (v3.3.9)` · `Valve opened` · `Schedule mode on` · `Firmware update done: v3.3.9` |
-| `"warn"` | Something unusual that doesn't stop the device working | **Once** per event | *(not used by any device yet)* |
-| `"error"` | A fault: the device can't do its job correctly | **Every 5 s while the fault is active.** A one-off error is sent once. | Active fault: `Failed to set angle to 45, error code: 2` · `S04: invalid ADC pin` · `baseA: overcurrent`. One-off: `Restarted after crash (v3.3.9)` · `Firmware update to v3.3.9 failed: <err>` |
+| `level` | Meaning | Valve examples |
+|---------|---------|----------------|
+| `"info"` | A normal event worth recording, including a return to normal | `Powered on (v3.3.9)` · `Valve opened` · `Schedule mode on` · `Firmware update done: v3.3.9` · `Sensor value back inside the rules` |
+| `"warn"` | Something unusual, but the device keeps working or recovers by itself | `Using default calibration (1500 - 2500)` · `NTP Time sync failed, using default system time` · `WiFi offline ~3 min, restarting WiFi stack` · `OTA to v3.4.0 deferred: valve not closed` |
+| `"error"` | Something failed | `Failed to set angle to 45, error code: 2` · `Schedule save failed` · `Sensor offline -> closing valve (fail safe)` · `Restarted after crash (v3.3.9)` |
 
-### Sending rules
+### How the device sends the log
 
-1. **`info` and `warn` are sent once.**
-   - While MQTT is offline, up to 20 entries are buffered, and the oldest is dropped when the buffer is full.
-   - The buffer survives a restart or crash, but not a power cut. It is sent on reconnect.
-   - The same text again within 1 hour is dropped.
-2. **`error` is repeated while active.**
-   - The first report is buffered like an event, so it isn't lost while offline.
-   - While the error is still active, the device publishes it again **every 5 s**, together with `status` and `state_data`. These repeats are sent directly, only while MQTT is connected, and never go into the buffer.
-   - Each active error is repeated separately.
-   - **One-off errors** (an abnormal restart, a failed firmware update) are not an ongoing fault, so they are sent once, like `info`.
-3. **Error solved.** The device simply stops repeating it. The WebServer treats an error as **solved when no repeat has arrived for 15 s** (3 publish cycles).
-4. **Saying which part has the error.** The sensor unit starts `msg` with the sensor id (`"S04: …"`). The plug starts it with the outlet (`"baseA: …"`, `"baseB: …"`). The valve has no prefix.
+1. **One message per event.** An entry is published once. It is **not repeated** while a condition lasts.
+2. **State changes, not state.** A fault is logged when it **starts**. Where the firmware tracks recovery, the end of the fault is logged as a separate `info` entry. For example, `Sensor offline -> closing valve (fail safe)` (error) is later followed by `Sensor value back inside the rules` (info). If a fault clears and comes back, it is logged again.
+3. **Duplicate filter.** If an entry has the same text as the previous entry and is less than 1 hour later, it is dropped.
+4. **Nothing is lost while offline.**
+   - Entries wait in a buffer of 20, and the oldest is dropped when it is full.
+   - The buffer is kept in RTC memory, so it survives a restart or crash, but not a power cut.
+   - While MQTT is connected, the buffer is checked every 1 s and up to 5 entries are sent per check.
+   - An entry is removed only after it has been handed to MQTT.
+5. **Restart reason.** After every boot the device logs why it started: `Powered on`, `Restarted: <reason>` (for a planned restart, for example `WiFi updated`) or `Restarted after crash` / `watchdog` / `low power` (error).
+6. **Which part has the error.** The sensor unit starts `msg` with the sensor id (`"S04: …"`). The plug starts it with the outlet (`"baseA: …"`, `"baseB: …"`). The valve has no prefix.
 
 ### WebServer handling
 
-Server-side storage will be designed later. The intended behaviour is:
-- store `info` and `warn` entries as device history;
-- for `error`, store the first report and keep an "active errors" list, refreshed by the repeats;
-- clear an entry from that list after 15 s without a repeat.
+- The log is an **event history**. Store entries in arrival order and sort them by `timestamp`; buffered entries can arrive late, after a reconnect.
+- The log doesn't report "error still active" by itself. A fault is over when a later entry says so, for example a recovery `info` entry or a successful `Valve opened` / `Valve closed` / `Valve set to …`.
+- How much to store, and for how long, will be designed later.
 
 ---
 
@@ -185,18 +183,26 @@ There is no error field here. Errors go to the `error` topic.
 
 ### `error`: device → server, device log
 
-Uses the [standard device log](#error-topic-device-log-standard-for-all-devices) with `"event": "valve_log"`.
+Uses the [standard device log](#error-topic-device-log-standard-for-all-devices) with `"event": "valve_log"`. Everything the valve logs:
 
-| Level | Events the valve logs | Example `msg` |
-|-------|-----------------------|---------------|
-| `info` | Boot and restart reason | `Powered on (v3.3.9)` · `Restarted: WiFi updated (v3.3.9)` · `Restarted: WiFi offline 20 min (v3.3.9)` |
-| `info` | Valve moved | `Valve opened` · `Valve closed` · `Valve set to 45°` |
-| `info` | Settings saved | `Schedule mode on` · `Schedule cleared` · `Mon 08:00-08:20 90°, Daily 18:00-18:20 45°` · `WiFi updated: SSID x` · `Motor calibration updated: close 2000, open 3500` |
+| Level | Area | `msg` |
+|-------|------|-------|
+| `info` | Boot | `Powered on (v3.3.9)` · `Restarted (v3.3.9)` · `Restarted: <reason> (v3.3.9)`, where the reason is `WiFi updated`, `WiFi offline 20 min`, `deep sleep` or `reset pin` |
+| `error` | Boot | `Restarted after <crash \| watchdog \| low power \| unknown> (v3.3.9)` |
+| `info` | Valve moved | `Valve opened` (angle ≥ 88) · `Valve closed` (angle ≤ 2) · `Valve set to 45°` |
+| `error` | Valve fault, logged once when the fault text first appears | `Failed to set angle to 45, error code: 2` · `Invalid feedback (calib?)` · `End-stop before target 45` · `Valve stalled mid-travel` · `Move timeout` · `Pot not detected ! ....` · `Pot out of range: 4095` · `Angle invalid: 95.00` |
+| `error` | Sensor control | `Sensor offline -> closing valve (fail safe)` · `Sensor value 72.00 matches no rule (3 rule(s)) -> closing valve` |
+| `info` | Sensor control | `Sensor value back inside the rules`, logged when the reading is valid again after either error above |
+| `info` | Settings saved | `Schedule mode on` / `off` · `Schedule cleared` · the saved schedule, for example `Mon 08:00-08:20 90°, Daily 18:00-18:20 45°` (with `(+N more)` if it is long) · `WiFi updated: SSID <ssid>` · `WiFi reset to default: SSID <ssid>` · `Motor calibration updated: close 2000, open 3500` |
+| `error` | Saving settings failed | `Schedule save failed` · `Schedule mode save failed` · `WiFi save failed: Failed to open NVS` / `Failed to write blob` / `NVS commit failed` · `NVS open failed, Calibration save failed` · `Failed to write blob, Calibration save failed` · `Commit failed, Calibration save failed` |
+| `warn` | Defaults used | `Using default calibration (1500 - 2500)` · `No stored identity, seeding from menuconfig` · `Identity key missing, seeding defaults` · `Stored device_id empty, seeding defaults` |
+| `warn` | Clock | `RTC read failed` · `NTP Time sync failed, using default system time` |
+| `warn` | Wi-Fi | `WiFi offline ~3 min, restarting WiFi stack` · `WiFi offline ~20 min, reboot deferred — valve is active`. If the valve is idle, it restarts instead, and the next boot logs `Restarted: WiFi offline 20 min`. |
 | `info` | Firmware update | `Firmware update started: v3.3.8 -> v3.3.9` · `Firmware update done: v3.3.9` |
-| `error` | Fault | `Failed to set angle to 45, error code: 2` · `Pot not detected ! ....` · `Pot out of range: 4095` |
-| `error` | Abnormal restart, firmware update failed | `Restarted after crash (v3.3.9)` (also `watchdog`, `low power`) · `Firmware update to v3.3.9 failed: <err>` |
+| `warn` | Firmware update | `OTA to v3.4.0 deferred: valve not closed`, logged once per version. OTA runs only while the valve is closed. |
+| `error` | Firmware update | `Firmware update to v3.3.9 failed: <reason>` |
 
-> **Firmware status (`v3.3`):** the message format and the `info` events are implemented. **Not yet:** repeating an active `error` every 5 s. Today each error is sent once, and again only after it has cleared and come back, or after 1 hour.
+> **Firmware status (`v3.3`, `bac1074`):** ✅ implements this standard. It is the reference implementation.
 
 ### `cmd_data`: server → device
 
@@ -227,7 +233,7 @@ Uses the [standard device log](#error-topic-device-log-standard-for-all-devices)
 | `valve_data.set_angle` | **yes** (bool) | `true` switches to manual mode and moves the valve to `angle`. |
 | `valve_data.angle` | **yes** (number) | Target angle, 0–90. |
 | `valve_data.name` | no | Read but **not used**. The valve doesn't store a name. |
-| `ota_update` | no | Object with `version` and `url` (both strings) starts an OTA update. Leave it out, or send `false`, for no update. |
+| `ota_update` | no | Object with `version` and `url` (both strings) starts an OTA update. Leave it out, or send `false`, for no update. The update runs only if `version` is **newer** than the running firmware **and the valve is closed**. Otherwise it is dropped, not retried, with a `warn` log `OTA to v… deferred: valve not closed`. The server must send it again later. |
 
 ### `control_data`: server → device
 
@@ -585,9 +591,8 @@ sequenceDiagram
     loop every 5 s
         Device->>Broker: PUBLISH .../status
         Device->>Broker: PUBLISH .../state_data
-        Device->>Broker: PUBLISH .../error (level "error", repeated while active)
     end
-    Device->>Broker: PUBLISH .../error (level "info" / "warn", once per event)
+    Device->>Broker: PUBLISH .../error (device log: one entry per event, buffered while offline)
     Broker->>Server: status / state_data / error
 
     Server->>Broker: PUBLISH .../cmd_data (full message)
@@ -600,6 +605,7 @@ sequenceDiagram
 
 | Date | Change |
 |------|--------|
+| 2026-11-29 | `error` topic standard synced to the valve firmware (`v3.3`, `bac1074`). Every entry is sent once and never repeated, faults are logged when they start and recovery as `info`, and `warn` is now used. Removed the 5 s repeat and the 15 s "solved" rule. Valve section lists every log message.|
 | 2026-11-28 | `error` topic standardised as the device log (`*_log` with `level` = `info` / `warn` / `error`) for all devices. Active errors are repeated every 5 s, and the server treats an error as solved after 15 s without a repeat. Topic name unchanged. Firmware status noted per device. |
 | 2026-11-27 | Rewritten to match the firmware (valve `v3.3`, sensor unit `v2.0`, plug `v1.0`). Added broker settings and rules for the server. Valve: `error` is now `valve_log`, `status` gains `bin_version`, `state_data` has no `Error`. Sensor unit: plain `S00` ids, numeric values, error list only while errors exist, `cmd_data` handles OTA only. Plug: `SP` id prefix, schedule and sensor-rule semantics. |
 | 2026-11-27 | Converted from the Google Doc to Markdown. |

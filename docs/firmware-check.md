@@ -4,7 +4,7 @@ Docs [2 (direct WebSocket)](02-app-device/README.md) and [3 (MQTT)](03-webserver
 
 | Device | Repo | Branch | Commit | Version |
 |--------|------|--------|--------|---------|
-| WiFi Valve | [vortex_valve_esp](https://github.com/Vortex-Labs-git/vortex_valve_esp/tree/v3.3) | `v3.3` | `e5ae9fb` | 3.3.9 |
+| WiFi Valve | [vortex_valve_esp](https://github.com/Vortex-Labs-git/vortex_valve_esp/tree/v3.3) | `v3.3` | `bac1074` | 3.3.9 |
 | Sensor Unit | [vortex-sensor-unit](https://github.com/Vortex-Labs-git/vortex-sensor-unit/tree/v2.0) | `v2.0` | `361dc9a` | 2.0.8 |
 | Smart Plug | [vortex-multi-plug](https://github.com/Vortex-Labs-git/vortex-multi-plug/tree/v1.0) | `v1.0` | `1593506` | 1.0.7 |
 
@@ -16,11 +16,11 @@ When one of these branches changes, re-check docs 2 and 3 against it and update 
 
 ## `error` topic migration
 
-Doc 3 defines one [standard device log](03-webserver-device/README.md#error-topic-device-log-standard-for-all-devices) for the `error` topic. Firmware status:
+Doc 3 defines one [standard device log], taken from the valve firmware,(03-webserver-device/README.md#error-topic-device-log-standard-for-all-devices) for the `error` topic. Firmware status:
 
 | Device | `event` | Current firmware | Still to do |
 |--------|---------|------------------|-------------|
-| WiFi Valve `v3.3` | `valve_log` | ✅ Format, levels and `info` events. Buffered while offline. | Repeat an active `error` every 5 s, sent directly and not buffered. Let active errors bypass the 1-hour duplicate filter. |
+| WiFi Valve `v3.3` (`bac1074`) | `valve_log` | ✅ Reference implementation of the standard | — |
 | Sensor Unit `v2.0` | `sensor_unit_log` | ❌ Old `sensor_unit_error` with an `error[]` list, every 5 s while errors exist | Implement the device log. Prefix `msg` with the sensor id (`S04: …`). |
 | Smart Plug `v1.0` | `plug_log` | ❌ Old `plug_error` with an `error` string, every 5 s, always | Implement the device log. Prefix `msg` with the outlet (`baseA: …`). |
 
