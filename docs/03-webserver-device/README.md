@@ -597,7 +597,7 @@ The Smart Switch drives a relay module with a **variable number of switches**, u
 | `no` | Switch number, **1 to `switch_count`**. It matches the label on the relay board. |
 | `name` | Up to **19 characters**, stored in flash. The default is `Switch <no>`. |
 | Schedule | Up to **5 entries** per switch. |
-| Sensor rule | Up to **10 ranges** per switch, plus one linked sensor. |
+| Sensor rule | Up to **5 ranges** per switch, plus one linked sensor. |
 
 **Switches are a list, not fixed keys.** Every message carries a `switches` array. Each entry names its switch with `no`. The device reports **all** switches. The server sends **only the switches it wants to change** (see [Partial updates](#partial-updates-smart-switch)).
 
@@ -796,7 +796,7 @@ Switch 2 gets a new schedule, sensor rule and reading. Switch 3 only gets a new 
 
 The schedule is saved in flash and runs only while `set_controller.schedule` is `true` for that switch. Outside every window the switch is OFF.
 
-**Sensor rule:** `switches[].sensor.sensor_rule`, up to 10 ranges, the same as the plug:
+**Sensor rule:** `switches[].sensor.sensor_rule`, up to **5** ranges per switch. Ranges beyond 5 are ignored. The format is the same as the plug's:
 
 - The key is `"<low>-<high>"`. The value is `"1"` (relay ON) or `"0"` (relay OFF); any non-zero value means ON.
 - `sensor_data` works as for the valve and plug: **resend it with every new reading**. A message that holds only the `sensor_data` of one switch is enough.
@@ -842,7 +842,7 @@ sequenceDiagram
 
 | Date | Change |
 |------|--------|
-| 2026-12-14 | Added Device 04: Vortex Smart Switch (`SW`, `smart_switch`) as a specification. A dynamic `switches` array (`no` 1 to `switch_count`), partial `cmd_data` / `control_data`, up to 5 schedule entries per switch in the plug format, names saved from MQTT, `switch_log` device log. |
+| 2026-12-14 | Added Device 04: Vortex Smart Switch (`SW`, `smart_switch`) as a specification. A dynamic `switches` array (`no` 1 to `switch_count`), partial `cmd_data` / `control_data`, up to 5 schedule entries and 5 sensor-rule ranges per switch in the plug format, names saved from MQTT, `switch_log` device log. |
 | 2026-11-29 | `error` topic standard synced to the valve firmware (`v3.3`, `bac1074`). Every entry is sent once and never repeated, faults are logged when they start and recovery as `info`, and `warn` is now used. Removed the 5 s repeat and the 15 s "solved" rule. Valve section lists every log message.|
 | 2026-11-28 | `error` topic standardised as the device log (`*_log` with `level` = `info` / `warn` / `error`) for all devices. Active errors are repeated every 5 s, and the server treats an error as solved after 15 s without a repeat. Topic name unchanged. Firmware status noted per device. |
 | 2026-11-27 | Rewritten to match the firmware (valve `v3.3`, sensor unit `v2.0`, plug `v1.0`). Added broker settings and rules for the server. Valve: `error` is now `valve_log`, `status` gains `bin_version`, `state_data` has no `Error`. Sensor unit: plain `S00` ids, numeric values, error list only while errors exist, `cmd_data` handles OTA only. Plug: `SP` id prefix, schedule and sensor-rule semantics. |

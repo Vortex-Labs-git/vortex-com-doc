@@ -820,7 +820,7 @@ The example is shortened to 3 switches; the server sends all of them, from `no` 
 | `"<on>-<off>"` | key `"HH:MM-HH:MM"` | The time window. The value isn't used by the switch; send `"1"`. |
 | `step` | `"ON:OFF"` in seconds | Cycles the switch ON for *ON* seconds, then OFF for *OFF* seconds, inside the window. `"N:0"` = ON for the whole window. |
 
-**Sensor rule:** the key is a value range `"<low>-<high>"`, the value is `"1"` (switch ON) or `"0"` (switch OFF). Outside every range the switch is OFF.
+**Sensor rule:** up to **5** ranges per switch. The key is a value range `"<low>-<high>"`, the value is `"1"` (switch ON) or `"0"` (switch OFF). Outside every range the switch is OFF.
 
 #### D.3 UI rendering logic
 
@@ -876,7 +876,7 @@ The server stores the change and forwards the same switches to the device on MQT
 Editable per switch:
 
 - **Schedule:** add, edit or delete up to **5** entries (day, time window, step).
-- **Sensor:** pick a sensor and set the value ranges.
+- **Sensor:** pick a sensor and set up to **5** value ranges.
 
 When the user taps **Save**, the app sends one of the following to `POST control_switch.php`, again with only the switches that changed.
 
