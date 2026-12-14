@@ -9,8 +9,9 @@ How the Vortex mobile app talks to a Vortex device directly over the device's ow
 > | WiFi Valve | [vortex_valve_esp](https://github.com/Vortex-Labs-git/vortex_valve_esp/tree/v3.3) | `v3.3` | 3.3.9 |
 > | Sensor Unit | [vortex-sensor-unit](https://github.com/Vortex-Labs-git/vortex-sensor-unit/tree/v2.0) | `v2.0` | 2.0.8 |
 > | Smart Plug | [vortex-multi-plug](https://github.com/Vortex-Labs-git/vortex-multi-plug/tree/v1.0) | `v1.0` | 1.0.7 |
+> | Smart Switch | [vortex-switch](https://github.com/Vortex-Labs-git/vortex-switch) | in development | — |
 >
-> If the firmware changes, update this doc to match.
+> If the firmware changes, update this doc to match. The Smart Switch has no release yet; its section is the **specification** the firmware is built to.
 
 ## Contents
 
@@ -19,6 +20,7 @@ How the Vortex mobile app talks to a Vortex device directly over the device's ow
 - [Device 01: Vortex WiFi Valve](#device-01-vortex-wifi-valve)
 - [Device 02: Vortex Sensor Unit](#device-02-vortex-sensor-unit)
 - [Device 03: Vortex Smart Plug](#device-03-vortex-smart-plug)
+- [Device 04: Vortex Smart Switch](#device-04-vortex-smart-switch)
 - [LED indicators](#led-indicators)
 - [Quick reference](#quick-reference)
 - [Changelog](#changelog)
@@ -34,7 +36,7 @@ How the Vortex mobile app talks to a Vortex device directly over the device's ow
 | Device IP | `192.168.4.1` |
 | WebSocket URL | `ws://192.168.4.1/ws` |
 | Passkey | `CONFIG_WS_PASSKEY_VALUE` (default `12345`) |
-| Device ID prefixes | `VA` valve · `SU` sensor unit · `SP` smart plug |
+| Device ID prefixes | `VA` valve · `SU` sensor unit · `SP` smart plug · `SW` smart switch |
 
 The device runs as an access point (AP) and a Wi-Fi client (STA) at the same time, so it can be reached directly even while it is online.
 
@@ -85,7 +87,7 @@ sequenceDiagram
     App->>Device: request_device_info (passkey)
     Device-->>App: device_info (device_id)
     App->>Device: device_basic_info
-    Device-->>App: valve_data / sensor_unit_info / plug_basic_data
+    Device-->>App: valve_data / sensor_unit_info / plug_basic_data / switch_basic_data
 ```
 
 ---
@@ -94,7 +96,7 @@ sequenceDiagram
 
 - **No acknowledgements.** Apart from the replies documented below, the device never answers. A bad or rejected request is only logged on the device.
 - **Key names are case-insensitive.** The firmware matches keys without regard to case (`cJSON_GetObjectItem`). Still use the exact spelling shown here.
-- **Timestamps.** The valve and plug send `YYYY-MM-DDTHH:MM:SS±hhmm`, for example `2026-11-27T10:30:00+0530`. The sensor unit sends local time with a literal `Z`, for example `2026-11-27T10:30:00Z`. The device ignores the `timestamp` the app sends.
+- **Timestamps.** The valve, plug and switch send `YYYY-MM-DDTHH:MM:SS±hhmm`, for example `2026-11-27T10:30:00+0530`. The sensor unit sends local time with a literal `Z`, for example `2026-11-27T10:30:00Z`. The device ignores the `timestamp` the app sends.
 - **`device_id` checks.** Where a table says *"must match"*, a message with a different `device_id` is ignored.
 - **Changes that restart the device.** Changing Wi-Fi credentials, and saving a sensor configuration on the sensor unit, restart the device, so the WebSocket closes. The app must reconnect and send `request_device_info` again.
 
@@ -534,9 +536,115 @@ If the credentials are different from the stored ones, the plug saves them and *
 
 ---
 
+## Device 04: Vortex Smart Switch
+
+> **Firmware status:** **in development** ([vortex-switch](https://github.com/Vortex-Labs-git/vortex-switch)). This section is the **specification** the firmware is built to.
+
+The switch drives a relay module with a variable number of switches, usually **8 or 16** (`switch_count`). Each switch is numbered `no` 1 to `switch_count`, as labelled on the relay board. There is no current measurement. The message layout is the same as on MQTT ([doc 3, Device 04](../03-webserver-device/README.md#device-04-vortex-smart-switch)).
+
+### Read switch data
+
+**App → Device: `device_basic_info`**
+
+```json
+{
+  "event": "device_basic_info",
+  "timestamp": "2026-12-14T10:30:00+0530",
+  "data": {
+    "user_id": "uid001",
+    "device_id": "SW202601001",
+    "device_name": "living room board"
+  }
+}
+```
+
+`data.device_id` must match.
+
+**Device → App: `switch_basic_data`**
+
+```json
+{
+  "event": "switch_basic_data",
+  "timestamp": "2026-12-14T10:30:00+0530",
+  "device_id": "SW202601001",
+  "switch_count": 8,
+  "switches": [
+    {
+      "no": 1,
+      "get_controller": { "schedule": false, "sensor": false },
+      "get_data": { "name": "Hall light", "state": true }
+    },
+    {
+      "no": 2,
+      "get_controller": { "schedule": true, "sensor": false },
+      "get_data": { "name": "Pump", "state": false }
+    },
+    {
+      "no": 3,
+      "get_controller": { "schedule": false, "sensor": true },
+      "get_data": { "name": "Fan", "state": true }
+    }
+  ],
+  "Error": ""
+}
+```
+
+The example is shortened to 3 switches. The device always sends **every** switch, from `no` 1 to `switch_count`, in order. The app builds one switch card per entry.
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `switch_count` | number | Number of switches on this unit (`8`, `16`, …). |
+| `switches[].no` | number | Switch number, 1 to `switch_count`. |
+| `switches[].get_controller.schedule` / `.sensor` | bool | Schedule or sensor control is active on this switch. Both `false` = manual. |
+| `switches[].get_data.name` | string | Switch name, stored on the device (up to 19 characters). |
+| `switches[].get_data.state` | bool | Relay on or off. |
+| `Error` | string | `""` when there are no errors. Otherwise only the switches with an error, for example `"sw3: <msg>, sw7: <msg>"`. |
+
+### Switch / rename
+
+**App → Device: `set_switch_basic`**
+
+```json
+{
+  "event": "set_switch_basic",
+  "timestamp": "2026-12-14T10:30:00+0530",
+  "device_id": "SW202601001",
+  "switches": [
+    { "no": 2, "set_data": { "state": true } },
+    { "no": 5, "set_data": { "name": "Garden light" } }
+  ]
+}
+```
+
+- **Partial:** only the switches listed change. List just the switch the user touched.
+- `no` must be 1 to `switch_count`; other entries are ignored.
+- `set_data.state` (bool) switches the relay. That switch goes to **manual**: its schedule and sensor control are turned off, and its schedule mode is saved as off.
+- `set_data.name` (string) renames the switch and saves it to flash. A rename alone doesn't change the mode or state. An empty name is ignored.
+- `set_controller` is ignored here, and `device_id` isn't checked. There is no reply; send `device_basic_info` to read the new state.
+
+### Change the switch's Wi-Fi (STA) credentials
+
+**App → Device: `set_switch_wifi`**
+
+```json
+{
+  "event": "set_switch_wifi",
+  "timestamp": "2026-12-14T10:30:00+0530",
+  "device_id": "SW202601001",
+  "wifi_data": {
+    "ssid": "myNetWork",
+    "password": "1234"
+  }
+}
+```
+
+If the credentials are different from the stored ones, the switch saves them and **restarts**.
+
+---
+
 ## LED indicators
 
-All three devices use the same patterns. Blink times are *on / off*.
+All devices use the same patterns. Blink times are *on / off*.
 
 | Red LED | Green LED | State |
 |---------|-----------|-------|
@@ -544,7 +652,7 @@ All three devices use the same patterns. Blink times are *on / off*.
 | — | Blinks 500 ms / 2 s | A phone or other client is connected to the device AP. |
 | — | Blinks 500 ms / 5 s | Connected to the router and online. |
 | Blinks 1 s / 1 s | (unchanged) | OTA firmware update in progress. |
-| On | — | **Valve only:** a valve move failed. Turns off after the next successful move. The sensor unit and plug don't use the red LED for errors. |
+| On | — | **Valve only:** a valve move failed. Turns off after the next successful move. The sensor unit, plug and switch don't use the red LED for errors. |
 
 At power-on both LEDs light briefly during the self-test.
 
@@ -552,24 +660,27 @@ At power-on both LEDs light briefly during the self-test.
 
 ## Quick reference
 
-| Event | Direction | Valve | Sensor Unit | Smart Plug | Reply |
-|-------|-----------|:-----:|:-----------:|:----------:|-------|
-| `request_device_info` | App → Device | ✓ | ✓ | ✓ | `device_info` (only if the passkey is OK) |
-| `device_basic_info` | App → Device | ✓ | ✓ | ✓ | `valve_data` / `sensor_unit_info` / `plug_basic_data` |
-| `set_valve_basic` | App → Device | ✓ | | | — |
-| `set_plug_basic` | App → Device | | | ✓ | — |
-| `set_valve_wifi` | App → Device | ✓ | | | — (restarts) |
-| `set_device_wifi` | App → Device | | ✓ | | — (restarts) |
-| `set_plug_wifi` | App → Device | | | ✓ | — (restarts) |
-| `get_motor_calibration` | App → Device | ✓ | | | `get_motor_calibration` |
-| `set_motor_rotation` | App → Device | ✓ | | | `get_motor_calibration` |
-| `set_motor_calibration` | App → Device | ✓ | | | — |
-| `get_sensor_config` | App → Device | | ✓ | | `get_sensor_config` |
-| `set_sensor_config` | App → Device | | ✓ | | — (restarts) |
+| Event | Direction | Valve | Sensor Unit | Smart Plug | Smart Switch | Reply |
+|-------|-----------|:-----:|:-----------:|:----------:|:------------:|-------|
+| `request_device_info` | App → Device | ✓ | ✓ | ✓ | ✓ | `device_info` (only if the passkey is OK) |
+| `device_basic_info` | App → Device | ✓ | ✓ | ✓ | ✓ | `valve_data` / `sensor_unit_info` / `plug_basic_data` / `switch_basic_data` |
+| `set_valve_basic` | App → Device | ✓ | | | | — |
+| `set_plug_basic` | App → Device | | | ✓ | | — |
+| `set_switch_basic` | App → Device | | | | ✓ | — |
+| `set_valve_wifi` | App → Device | ✓ | | | | — (restarts) |
+| `set_device_wifi` | App → Device | | ✓ | | | — (restarts) |
+| `set_plug_wifi` | App → Device | | | ✓ | | — (restarts) |
+| `set_switch_wifi` | App → Device | | | | ✓ | — (restarts) |
+| `get_motor_calibration` | App → Device | ✓ | | | | `get_motor_calibration` |
+| `set_motor_rotation` | App → Device | ✓ | | | | `get_motor_calibration` |
+| `set_motor_calibration` | App → Device | ✓ | | | | — |
+| `get_sensor_config` | App → Device | | ✓ | | | `get_sensor_config` |
+| `set_sensor_config` | App → Device | | ✓ | | | — (restarts) |
 
 ## Changelog
 
 | Date | Change |
 |------|--------|
+| 2026-12-14 | Added Device 04: Vortex Smart Switch (`SW`) as a specification: `switch_basic_data` with a dynamic `switches` array, partial `set_switch_basic`, `set_switch_wifi`. |
 | 2026-11-27 | Rewritten to match the firmware (valve `v3.3`, sensor unit `v2.0`, plug `v1.0`). Added connection details, types, validation rules and restart behaviour. Updated the Wi-Fi events, the sensor unit's `no_sensors`/`sensor_value` (numbers) and `device_name`, the lowercase calibration keys and the LED patterns. |
 | 2026-11-27 | Converted from the Google Doc to Markdown. |

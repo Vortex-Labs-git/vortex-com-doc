@@ -9,8 +9,11 @@ How the Vortex WebServer and Vortex devices talk through the MQTT broker. Device
 > | WiFi Valve | [vortex_valve_esp](https://github.com/Vortex-Labs-git/vortex_valve_esp/tree/v3.3) | `v3.3` | 3.3.9 |
 > | Sensor Unit | [vortex-sensor-unit](https://github.com/Vortex-Labs-git/vortex-sensor-unit/tree/v2.0) | `v2.0` | 2.0.8 |
 > | Smart Plug | [vortex-multi-plug](https://github.com/Vortex-Labs-git/vortex-multi-plug/tree/v1.0) | `v1.0` | 1.0.7 |
+> | Smart Switch | [vortex-switch](https://github.com/Vortex-Labs-git/vortex-switch) | in development | — |
 >
 > If the firmware changes, update this doc to match.
+>
+> **Smart Switch:** no release yet. Its section is the **specification** the firmware is built to.
 >
 > **One exception:** the [`error` topic](#error-topic-device-log-standard-for-all-devices) is a **standard** for all devices, taken from the valve firmware. The sensor unit and plug firmware don't follow it yet. Each device section says what its firmware currently does.
 
@@ -23,6 +26,7 @@ How the Vortex WebServer and Vortex devices talk through the MQTT broker. Device
 - [Device 01: Vortex WiFi Valve](#device-01-vortex-wifi-valve)
 - [Device 02: Vortex Sensor Unit](#device-02-vortex-sensor-unit)
 - [Device 03: Vortex Smart MultiPlug](#device-03-vortex-smart-multiplug)
+- [Device 04: Vortex Smart Switch](#device-04-vortex-smart-switch)
 - [Message flow](#message-flow)
 - [Changelog](#changelog)
 
@@ -39,7 +43,7 @@ How the Vortex WebServer and Vortex devices talk through the MQTT broker. Device
 | Retain | **no** |
 | Last Will | **none.** Devices never publish `offline`. Treat a device as offline when no `status` has arrived for a while; it is published every 5 s. |
 | Publish period | `status` and `state_data` every **5 s** |
-| Device ID prefixes | `VA` valve · `SU` sensor unit · `SP` smart plug |
+| Device ID prefixes | `VA` valve · `SU` sensor unit · `SP` smart plug · `SW` smart switch |
 
 ## Topic overview
 
@@ -52,26 +56,27 @@ vortex_device/{device_type}/{device_id}/{channel}
 | `wifi_valve` | Vortex WiFi Valve |
 | `sensor_unit` | Vortex Sensor Unit |
 | `smart_plug` | Vortex Smart MultiPlug |
+| `smart_switch` | Vortex Smart Switch |
 
-| `{channel}` | Direction | Valve | Sensor Unit | Plug |
-|-------------|-----------|:-----:|:-----------:|:----:|
-| `status` | Device → Server | ✓ every 5 s | ✓ every 5 s | ✓ every 5 s |
-| `state_data` | Device → Server | ✓ every 5 s | ✓ every 5 s | ✓ every 5 s |
-| `error` | Device → Server | ✓ device log ([standard](#error-topic-device-log-standard-for-all-devices)) | ✓ device log ([standard](#error-topic-device-log-standard-for-all-devices)) | ✓ device log ([standard](#error-topic-device-log-standard-for-all-devices)) |
-| `cmd_data` | Server → Device | ✓ | ✓ | ✓ |
-| `control_data` | Server → Device | ✓ | — | ✓ |
+| `{channel}` | Direction | Valve | Sensor Unit | Plug | Switch |
+|-------------|-----------|:-----:|:-----------:|:----:|:------:|
+| `status` | Device → Server | ✓ every 5 s | ✓ every 5 s | ✓ every 5 s | ✓ every 5 s |
+| `state_data` | Device → Server | ✓ every 5 s | ✓ every 5 s | ✓ every 5 s | ✓ every 5 s |
+| `error` | Device → Server | ✓ device log ([standard](#error-topic-device-log-standard-for-all-devices)) | ✓ device log ([standard](#error-topic-device-log-standard-for-all-devices)) | ✓ device log ([standard](#error-topic-device-log-standard-for-all-devices)) | ✓ device log ([standard](#error-topic-device-log-standard-for-all-devices)) |
+| `cmd_data` | Server → Device | ✓ | ✓ | ✓ | ✓ (partial) |
+| `control_data` | Server → Device | ✓ | — | ✓ | ✓ (partial) |
 
 ## Rules for the WebServer
 
 1. **Routing is by topic, not by `event`.** Devices act on whatever arrives on `cmd_data` or `control_data`. They don't check the `event` or `device_id` fields, but send them anyway for logging.
-2. **Always send the complete message.** The valve's `cmd_data` handler and the plug's `cmd_data` and `control_data` handlers start from an empty state, so **any field left out gets an undefined value**. Always include every block shown in the examples below. Send an empty `schedule_info: []` or `sensor_rule: {}` to clear them.
+2. **Always send the complete message** (valve and plug). The valve's `cmd_data` handler and the plug's `cmd_data` and `control_data` handlers start from an empty state, so **any field left out gets an undefined value**. Always include every block shown in the examples below. Send an empty `schedule_info: []` or `sensor_rule: {}` to clear them. **The Smart Switch is the exception:** it takes [partial updates](#partial-updates-smart-switch), and the server sends only the switches that change.
 3. **Use real JSON arrays and objects**, never JSON-encoded strings.
 4. **Key names are case-insensitive** on the device, but use the spelling shown.
-5. **Timestamps.** The valve and plug send `YYYY-MM-DDTHH:MM:SS±hhmm` (for example `2026-11-27T10:30:00+0530`). The sensor unit sends local time with a literal `Z`. For `sensor_data.last_seen`, send `YYYY-MM-DDTHH:MM:SS` or `YYYY-MM-DD HH:MM:SS`.
+5. **Timestamps.** The valve, plug and switch send `YYYY-MM-DDTHH:MM:SS±hhmm` (for example `2026-11-27T10:30:00+0530`). The sensor unit sends local time with a literal `Z`. For `sensor_data.last_seen`, send `YYYY-MM-DDTHH:MM:SS` or `YYYY-MM-DD HH:MM:SS`.
 
 ## `error` topic: device log (standard for all devices)
 
-All three devices use the **same topic and the same message format** for errors and events. The method below is taken from the WiFi Valve firmware (`v3.3`, commit `bac1074`), which is the reference implementation.
+All devices use the **same topic and the same message format** for errors and events. The method below is taken from the WiFi Valve firmware (`v3.3`, commit `bac1074`), which is the reference implementation.
 
 ```
 vortex_device/{device_type}/{device_id}/error
@@ -93,7 +98,7 @@ The topic name is unchanged, so the WebServer's subscriptions stay as they are.
 
 | Field | Type | Value |
 |-------|------|-------|
-| `event` | string | `valve_log` (valve) · `sensor_unit_log` (sensor unit) · `plug_log` (smart plug) |
+| `event` | string | `valve_log` (valve) · `sensor_unit_log` (sensor unit) · `plug_log` (smart plug) · `switch_log` (smart switch) |
 | `timestamp` | string | When the event **happened**, not when it was sent. Format as in [Rules for the WebServer](#rules-for-the-webserver). |
 | `device_id` | string | The device id |
 | `level` | string | **Exactly one of `"info"`, `"warn"` or `"error"`** (see below) |
@@ -118,7 +123,7 @@ The topic name is unchanged, so the WebServer's subscriptions stay as they are.
    - While MQTT is connected, the buffer is checked every 1 s and up to 5 entries are sent per check.
    - An entry is removed only after it has been handed to MQTT.
 5. **Restart reason.** After every boot the device logs why it started: `Powered on`, `Restarted: <reason>` (for a planned restart, for example `WiFi updated`) or `Restarted after crash` / `watchdog` / `low power` (error).
-6. **Which part has the error.** The sensor unit starts `msg` with the sensor id (`"S04: …"`). The plug starts it with the outlet (`"baseA: …"`, `"baseB: …"`). The valve has no prefix.
+6. **Which part has the error.** The sensor unit starts `msg` with the sensor id (`"S04: …"`). The plug starts it with the outlet (`"baseA: …"`, `"baseB: …"`). The switch starts it with the switch number (`"sw3: …"`). The valve has no prefix.
 
 ### WebServer handling
 
@@ -578,6 +583,238 @@ The schedule runs only while `set_controller.schedule` is `true` for that outlet
 
 ---
 
+## Device 04: Vortex Smart Switch
+
+Base topic: `vortex_device/smart_switch/{device_id}/`. The switch subscribes to `cmd_data` and `control_data`.
+
+> **Firmware status:** **in development** ([vortex-switch](https://github.com/Vortex-Labs-git/vortex-switch)). This section is the **specification** the firmware is built to. Once a release branch exists, it becomes the source of truth like the other devices.
+
+The Smart Switch drives a relay module with a **variable number of switches**, usually **8 or 16**. It has no current measurement. Each switch has its own name, state, schedule and sensor rule.
+
+| Item | Value |
+|------|-------|
+| `switch_count` | Number of switches on this unit. Stored in the device's flash at the factory; OTA never changes it. Reported in every `state_data`. |
+| `no` | Switch number, **1 to `switch_count`**. It matches the label on the relay board. |
+| `name` | Up to **19 characters**, stored in flash. The default is `Switch <no>`. |
+| Schedule | Up to **5 entries** per switch. |
+| Sensor rule | Up to **10 ranges** per switch, plus one linked sensor. |
+
+**Switches are a list, not fixed keys.** Every message carries a `switches` array. Each entry names its switch with `no`. The device reports **all** switches. The server sends **only the switches it wants to change** (see [Partial updates](#partial-updates-smart-switch)).
+
+### `status`: device → server, every 5 s
+
+```json
+{
+  "event": "switch_status",
+  "timestamp": "2026-12-14T10:30:00+0530",
+  "device_id": "SW202601001",
+  "status": "online",
+  "bin_version": "1.0.0"
+}
+```
+
+`bin_version` is the running firmware version. Compare it with the version you are about to send in an OTA update.
+
+### `state_data`: device → server, every 5 s
+
+```json
+{
+  "event": "switch_basic_data",
+  "timestamp": "2026-12-14T10:30:00+0530",
+  "device_id": "SW202601001",
+  "switch_count": 8,
+  "switches": [
+    {
+      "no": 1,
+      "get_controller": { "schedule": false, "sensor": false },
+      "get_data": { "name": "Hall light", "state": true }
+    },
+    {
+      "no": 2,
+      "get_controller": { "schedule": true, "sensor": false },
+      "get_data": { "name": "Pump", "state": false }
+    },
+    {
+      "no": 3,
+      "get_controller": { "schedule": false, "sensor": true },
+      "get_data": { "name": "Fan", "state": true }
+    }
+  ]
+}
+```
+
+The example is shortened to 3 switches. The device always sends **every** switch, from `no` 1 to `switch_count`, in order.
+
+| Field | Type | Meaning |
+|-------|------|---------|
+| `switch_count` | number | Number of switches on this unit (`8`, `16`, …). |
+| `switches[].no` | number | Switch number, 1 to `switch_count`. |
+| `switches[].get_controller.schedule` / `.sensor` | bool | Schedule or sensor control is active on this switch. Both `false` = manual. |
+| `switches[].get_data.name` | string | Switch name stored on the device. |
+| `switches[].get_data.state` | bool | Relay on or off, as driven now. |
+
+A 16-switch `state_data` is about 1.8 KB.
+
+### `error`: device → server, device log
+
+Uses the [standard device log](#error-topic-device-log-standard-for-all-devices) with `"event": "switch_log"`. A message about one switch starts with `sw<no>: `.
+
+```json
+{
+  "event": "switch_log",
+  "timestamp": "2026-12-14T10:30:00+0530",
+  "device_id": "SW202601001",
+  "level": "info",
+  "msg": "sw3: on (schedule)"
+}
+```
+
+What the switch logs:
+
+| Level | Area | `msg` |
+|-------|------|-------|
+| `info` | Boot | `Powered on (v1.0.0)` · `Restarted (v1.0.0)` · `Restarted: <reason> (v1.0.0)`, where the reason is for example `WiFi updated`, `WiFi offline 20 min` or `Server unreachable 60 min` |
+| `error` | Boot | `Restarted after <crash \| watchdog \| low power \| unknown> (v1.0.0)` |
+| `info` | Network | `Online 12s after boot, AP …` (once per boot) |
+| `warn` | Network | `Offline 340s. wifi drop r200 beacon_lost; …` (one summary when it is back online) · `WiFi offline ~3 min (…), restarting WiFi stack` · `WiFi offline ~20 min, reboot deferred (switch in use)` · `Server unreachable ~…` |
+| `info` | Switch changed | `sw3: on (manual)` · `sw3: off (schedule)` · `sw3: on (sensor)`. Logged only when the relay really changes. |
+| `info` | Schedule cycling | `sw3: schedule cycling 5s on / 5s off (Mon 08:00-08:30)` · `sw3: schedule cycling ended`. A `step` cycle is logged once at its start and end, not on every switch. |
+| `error` | Sensor control | `sw3: linked sensor offline -> off (fail safe)` · `sw3: sensor value 72 matches no rule -> off` |
+| `info` | Sensor control | `sw3: sensor back to normal`, after either error above |
+| `info` | Settings saved | `sw3: schedule mode on` / `off` · `sw3: schedule updated: Mon 08:00-08:30 (30:0), Daily 18:00-18:10 (5:5)` · `sw3: schedule cleared` · `sw3: renamed to Pump` · `WiFi updated: SSID <ssid>` |
+| `error` | Saving settings failed | `Schedule save failed: …` · `Failed to write schedule blob (…)` · `NVS commit failed (…)` · `Failed to write WiFi blob (…)` |
+| `warn` | Defaults used | `Switch names reset to default` · `Switch count reset to default: 8` |
+| `warn` | Clock | `RTC read failed, cannot set system time` · `NTP Time sync failed, using default system time` |
+| `warn` | Memory | `Low memory: min free heap … bytes` |
+| `info` | Firmware update | `Firmware update started: v1.0.0 -> v1.0.1` · `Firmware update done: v1.0.1` |
+| `warn` | Firmware update | `OTA to v1.0.1 deferred: switch is on`, logged once per version |
+| `error` | Firmware update | `Firmware update to v1.0.1 failed: <reason>` |
+| `error` | Relay driver | `sw3: <driver error>`, for example a relay module that doesn't answer. Logged once when it starts. |
+
+### Partial updates (Smart Switch)
+
+`cmd_data` and `control_data` for the switch are **partial**, unlike the plug:
+
+1. **Only the switches listed in `switches` change.** The others keep their current settings.
+2. **Inside a listed switch, a block that is left out keeps its current value.** For example, `{ "no": 5, "set_data": { "state": false } }` changes only the state of switch 5.
+3. **To clear a list, send it empty:** `"schedule_info": []` or `"sensor_rule": {}`.
+4. An entry with a `no` outside 1 to `switch_count`, or without `no`, is ignored. If the same `no` appears twice, the last one wins.
+5. **Payload limit: 4096 bytes.** The device drops larger messages. One switch with 5 schedule entries and a sensor block is about 600 bytes, so send at most **6 full switches per message** and split larger updates over several messages.
+
+### `cmd_data`: server → device
+
+```json
+{
+  "event": "set_switch_basic",
+  "timestamp": "2026-12-14T10:30:00+0530",
+  "device_id": "SW202601001",
+  "switches": [
+    {
+      "no": 2,
+      "set_controller": { "schedule": false, "sensor": false },
+      "set_data": { "name": "Pump", "state": true }
+    },
+    {
+      "no": 5,
+      "set_data": { "state": false }
+    }
+  ],
+  "ota_update": {
+    "version": "1.0.1",
+    "url": "https://yourserver.com/firmware/smart_switch/v1.0.1.bin"
+  }
+}
+```
+
+| Field | Meaning |
+|-------|---------|
+| `switches[].no` (number) | Which switch. Required. |
+| `switches[].set_controller.schedule` / `.sensor` (bool) | Turn schedule or sensor control on or off for that switch. Each one is optional. A change to `schedule` is saved to flash. Set at most one of them to `true`; if both are `true`, the switch holds its current state. |
+| `switches[].set_data.state` (bool) | Relay on or off (manual control). Used only while both controllers are `false`. |
+| `switches[].set_data.name` (string) | Renames the switch and **saves it to flash**. An empty name is ignored. Longer than 19 characters is cut. |
+| `ota_update` | Object with `version` and `url` starts an OTA update. Leave it out for no update. OTA waits until every switch is off. |
+
+`switches` can be left out, for example in a message that only carries `ota_update`.
+
+### `control_data`: server → device
+
+```json
+{
+  "event": "set_switch_control",
+  "timestamp": "2026-12-14T10:30:00+0530",
+  "device_id": "SW202601001",
+  "switches": [
+    {
+      "no": 2,
+      "schedule": {
+        "schedule_info": [
+          { "day": "Monday", "08:00:00": "08:30:00", "step": "30:0" },
+          { "day": "Every day", "18:00:00": "18:10:00", "step": "5:5" }
+        ]
+      },
+      "sensor": {
+        "sensor_rule": {
+          "0-30": "1",
+          "31-100": "0"
+        },
+        "sensor_data": {
+          "unit_id": "SU202605001",
+          "sensor_id": "S03",
+          "sensor_name": "plant A",
+          "last_seen": "2026-12-14T10:29:58",
+          "sensor_type": "Moisture",
+          "sensor_value": "45"
+        }
+      }
+    },
+    {
+      "no": 3,
+      "sensor": {
+        "sensor_data": {
+          "unit_id": "SU202605001",
+          "sensor_id": "S01",
+          "sensor_name": "room",
+          "last_seen": "2026-12-14T10:29:58",
+          "sensor_type": "Temperature",
+          "sensor_value": "31"
+        }
+      }
+    }
+  ]
+}
+```
+
+Switch 2 gets a new schedule, sensor rule and reading. Switch 3 only gets a new sensor reading; its schedule and rule stay as they are.
+
+**Schedule:** `switches[].schedule.schedule_info`, up to **5** entries per switch. Entries beyond 5 are ignored. The format is the same as the plug's:
+
+| Entry key | Format | Meaning |
+|-----------|--------|---------|
+| `day` | `"Sunday"` … `"Saturday"` or `"Every day"` | Day the entry applies to. |
+| `"<on time>"` | key `"HH:MM:SS"` (or `HH:MM`), value `"HH:MM:SS"` | The **key** is the ON time and the **value** is the OFF time. |
+| `step` | `"ON:OFF"` in seconds | Cycles the relay ON for *ON* seconds, then OFF for *OFF* seconds, inside the window. If *OFF* is `0` or `step` is missing, the relay stays ON for the whole window. If *ON* is `0`, it stays OFF. |
+
+The schedule is saved in flash and runs only while `set_controller.schedule` is `true` for that switch. Outside every window the switch is OFF.
+
+**Sensor rule:** `switches[].sensor.sensor_rule`, up to 10 ranges, the same as the plug:
+
+- The key is `"<low>-<high>"`. The value is `"1"` (relay ON) or `"0"` (relay OFF); any non-zero value means ON.
+- `sensor_data` works as for the valve and plug: **resend it with every new reading**. A message that holds only the `sensor_data` of one switch is enough.
+- The rule runs only while `set_controller.sensor` is `true`:
+
+| Condition | Switch action |
+|-----------|---------------|
+| Switch clock not set yet, `last_seen` not parseable, older than **30 s**, or more than 60 s in the future | OFF (fail-safe) |
+| `sensor_value` ≤ 0 | Hold the current state |
+| Value inside a rule's range | That rule's state |
+| Value outside every range | OFF (fail-safe) |
+
+### After a restart
+
+Names and schedules are kept in flash. Controller flags, manual state, sensor rules and sensor data are not. After a restart (`Powered on` / `Restarted…` in the log), every switch starts **OFF in manual mode**, the same as the plug. The server should resend `cmd_data`, and `control_data` with the sensor rules, for every switch that isn't simply off and manual.
+
+---
+
 ## Message flow
 
 ```mermaid
@@ -605,6 +842,7 @@ sequenceDiagram
 
 | Date | Change |
 |------|--------|
+| 2026-12-14 | Added Device 04: Vortex Smart Switch (`SW`, `smart_switch`) as a specification. A dynamic `switches` array (`no` 1 to `switch_count`), partial `cmd_data` / `control_data`, up to 5 schedule entries per switch in the plug format, names saved from MQTT, `switch_log` device log. |
 | 2026-11-29 | `error` topic standard synced to the valve firmware (`v3.3`, `bac1074`). Every entry is sent once and never repeated, faults are logged when they start and recovery as `info`, and `warn` is now used. Removed the 5 s repeat and the 15 s "solved" rule. Valve section lists every log message.|
 | 2026-11-28 | `error` topic standardised as the device log (`*_log` with `level` = `info` / `warn` / `error`) for all devices. Active errors are repeated every 5 s, and the server treats an error as solved after 15 s without a repeat. Topic name unchanged. Firmware status noted per device. |
 | 2026-11-27 | Rewritten to match the firmware (valve `v3.3`, sensor unit `v2.0`, plug `v1.0`). Added broker settings and rules for the server. Valve: `error` is now `valve_log`, `status` gains `bin_version`, `state_data` has no `Error`. Sensor unit: plain `S00` ids, numeric values, error list only while errors exist, `cmd_data` handles OTA only. Plug: `SP` id prefix, schedule and sensor-rule semantics. |
