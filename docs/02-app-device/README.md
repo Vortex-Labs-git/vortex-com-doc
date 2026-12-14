@@ -596,9 +596,9 @@ The example is shortened to 3 switches. The device always sends **every** switch
 | `switch_count` | number | Number of switches on this unit (`8`, `16`, …). |
 | `switches[].no` | number | Switch number, 1 to `switch_count`. |
 | `switches[].get_controller.schedule` / `.sensor` | bool | Schedule or sensor control is active on this switch. Both `false` = manual. |
-| `switches[].get_data.name` | string | Switch name, stored on the device (up to 19 characters). |
+| `switches[].get_data.name` | string | Switch name, stored on the device (up to 19 bytes in UTF-8: 19 English letters, or about 6 Sinhala letters). |
 | `switches[].get_data.state` | bool | Relay on or off. |
-| `Error` | string | `""` when there are no errors. Otherwise only the switches with an error, for example `"sw3: <msg>, sw7: <msg>"`. |
+| `Error` | string | `""` when there are no errors. Otherwise only the switches with an error, for example `"sw3: <msg>, sw7: <msg>"`. The current firmware has no per-switch errors (GPIO relays), so it is always `""`. |
 
 ### Switch / rename
 
@@ -681,6 +681,7 @@ At power-on both LEDs light briefly during the self-test.
 
 | Date | Change |
 |------|--------|
+| 2026-12-14 | Smart Switch synced to the firmware: switch names are up to 19 bytes (UTF-8), and `Error` is always `""` for now. |
 | 2026-12-14 | Added Device 04: Vortex Smart Switch (`SW`) as a specification: `switch_basic_data` with a dynamic `switches` array, partial `set_switch_basic`, `set_switch_wifi`. |
 | 2026-11-27 | Rewritten to match the firmware (valve `v3.3`, sensor unit `v2.0`, plug `v1.0`). Added connection details, types, validation rules and restart behaviour. Updated the Wi-Fi events, the sensor unit's `no_sensors`/`sensor_value` (numbers) and `device_name`, the lowercase calibration keys and the LED patterns. |
 | 2026-11-27 | Converted from the Google Doc to Markdown. |

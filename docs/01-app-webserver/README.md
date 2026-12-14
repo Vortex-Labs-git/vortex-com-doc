@@ -762,7 +762,7 @@ The example is shortened to 3 switches; the server sends all of them, from `no` 
 | `switch_name` | string | Nickname of the whole unit. Stored on the server only. |
 | `switch_count` | number | Number of switches, from the device's `state_data`. |
 | `switches[].no` | number | Switch number, 1 to `switch_count`. |
-| `switches[].name` | string | Switch name (up to 19 characters). The device stores it too. |
+| `switches[].name` | string | Switch name (up to 19 bytes in UTF-8: 19 English letters, or about 6 Sinhala letters). The device stores it too. |
 | `switches[].state` | bool | Relay state **reported by the device** (`get_data.state`). Show this as the live state. |
 | `switches[].usr_state` | bool | The last on/off the **user** asked for. |
 | `switches[].sch_ctrl` / `sen_ctrl` | bool | Schedule or sensor control is active, as reported by the device. Both `false` = manual. |

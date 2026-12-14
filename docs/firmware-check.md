@@ -56,7 +56,7 @@ The switch firmware starts from the plug code base. These plug problems must **n
 | 2 | Outlet names are accepted only over the direct WebSocket. | Accept `set_data.name` on MQTT `cmd_data` and over WebSocket, and save it to flash. |
 | 3 | `get_controller` must report the active controllers. | Report each switch's live `schedule` / `sensor` flags in `state_data`. |
 | 4 | `timestamp` buffer too small ([issue 3](#known-firmware-issues)). | Use `char timestamp[32]`. |
-| 5 | Two fixed outlets, 10 schedule entries each. | `switch_count` switches (8 or 16), stored in flash; **5** schedule entries per switch. 16 switches × (5 schedules + 10 rules + sensor data) must fit in RAM without large stack copies. |
+| 5 | Two fixed outlets, 10 schedule entries each. | `switch_count` switches (8 or 16), stored in flash; **5** schedule entries per switch. 16 switches × (5 schedules + 5 rules + sensor data) must fit in RAM without large stack copies. |
 | 6 | MQTT payload limit 4096 bytes. | Keep the limit; the server splits `control_data` (at most ~6 full switches per message). |
 
 ### Smart Switch: open design points
