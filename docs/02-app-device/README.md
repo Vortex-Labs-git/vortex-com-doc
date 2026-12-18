@@ -9,14 +9,15 @@ How the Vortex mobile app talks to a Vortex device directly over the device's ow
 > | WiFi Valve | [vortex_valve_esp](https://github.com/Vortex-Labs-git/vortex_valve_esp/tree/v3.3) | `v3.3` | 3.3.9 |
 > | Sensor Unit | [vortex-sensor-unit](https://github.com/Vortex-Labs-git/vortex-sensor-unit/tree/v2.0) | `v2.0` | 2.0.8 |
 > | Smart Plug | [vortex-multi-plug](https://github.com/Vortex-Labs-git/vortex-multi-plug/tree/v1.0) | `v1.0` | 1.0.7 |
-> | Smart Switch | [vortex-switch](https://github.com/Vortex-Labs-git/vortex-switch) | in development | — |
+> | Smart Switch | [vortex-switch](https://github.com/Vortex-Labs-git/vortex-switch) | `main` | 1.0.3 |
 >
-> If the firmware changes, update this doc to match. The Smart Switch has no release yet; its section is the **specification** the firmware is built to.
+> If the firmware changes, update this doc to match.
 
 ## Contents
 
 - [Connection (all devices)](#connection-all-devices)
 - [Rules that apply to every message](#rules-that-apply-to-every-message)
+- [Connecting a device to a Vortex Hub](#connecting-a-device-to-a-vortex-hub)
 - [Device 01: Vortex WiFi Valve](#device-01-vortex-wifi-valve)
 - [Device 02: Vortex Sensor Unit](#device-02-vortex-sensor-unit)
 - [Device 03: Vortex Smart Plug](#device-03-vortex-smart-plug)
@@ -41,6 +42,8 @@ How the Vortex mobile app talks to a Vortex device directly over the device's ow
 The device runs as an access point (AP) and a Wi-Fi client (STA) at the same time, so it can be reached directly even while it is online.
 
 > The device also serves a browser config page at `http://192.168.4.1/`. It is separate from the app protocol and not covered here.
+
+> **Vortex Hub Wi-Fi is not a device.** A Vortex Hub's Wi-Fi is also called `Vortex_…`: `Vortex_VHUB<digits>`, for example `Vortex_VHUB202611001`. The hub has a WebSocket at `ws://192.168.4.1/ws` too, but it belongs to the hub's own web page: it ignores `request_device_info` and never answers it. The app must skip SSIDs that start with `Vortex_VHUB` when it looks for devices.
 
 ### 1. Identify the device
 
@@ -99,6 +102,28 @@ sequenceDiagram
 - **Timestamps.** The valve, plug and switch send `YYYY-MM-DDTHH:MM:SS±hhmm`, for example `2026-11-27T10:30:00+0530`. The sensor unit sends local time with a literal `Z`, for example `2026-11-27T10:30:00Z`. The device ignores the `timestamp` the app sends.
 - **`device_id` checks.** Where a table says *"must match"*, a message with a different `device_id` is ignored.
 - **Changes that restart the device.** Changing Wi-Fi credentials, and saving a sensor configuration on the sensor unit, restart the device, so the WebSocket closes. The app must reconnect and send `request_device_info` again.
+
+---
+
+## Connecting a device to a Vortex Hub
+
+A device can reach the server through a Vortex Hub instead of a router ([doc 3, Devices behind a Vortex Hub](../03-webserver-device/README.md#devices-behind-a-vortex-hub)). The app connects it with the normal Wi-Fi event of the device:
+
+| Device | Event |
+|--------|-------|
+| WiFi Valve | [`set_valve_wifi`](#change-the-valves-wi-fi-sta-credentials) |
+| Sensor Unit | [`set_device_wifi`](#change-the-units-wi-fi-sta-credentials) |
+| Smart Plug | [`set_plug_wifi`](#change-the-plugs-wi-fi-sta-credentials) |
+| Smart Switch | [`set_switch_wifi`](#change-the-switchs-wi-fi-sta-credentials) |
+
+- `wifi_data.ssid` = the hub's Wi-Fi name, `Vortex_<hub_id>`, for example `Vortex_VHUB202611001`.
+- `wifi_data.password` = the hub's Wi-Fi password (set on the hub page, default `12345678`).
+- The device saves the credentials and restarts, as with any router. When it joins a Wi-Fi whose name starts with `Vortex_VHUB`, it uses the hub's broker by itself. Nothing else is sent.
+- The device must also be in the hub's device list, which is set on the hub's own web page. Otherwise the hub doesn't pass its messages.
+- To move the device back to a router, send the router's credentials the same way.
+- The device keeps its own Wi-Fi (`Vortex_<device_id>`), so the app can still connect to it directly while it is on the hub.
+
+Firmware with hub mode: valve 3.4.1, sensor unit `v2.0` from `374d538`, plug `v1.0` from `a45d3b9`, switch 1.0.2. Older firmware treats the hub like any router and tries to reach the server broker through it.
 
 ---
 
@@ -538,7 +563,7 @@ If the credentials are different from the stored ones, the plug saves them and *
 
 ## Device 04: Vortex Smart Switch
 
-> **Firmware status:** **in development** ([vortex-switch](https://github.com/Vortex-Labs-git/vortex-switch)). This section is the **specification** the firmware is built to.
+> **Firmware status:** [vortex-switch](https://github.com/Vortex-Labs-git/vortex-switch) `main`, 1.0.3 (`f289d87`). This section matches that firmware.
 
 The switch drives a relay module with a variable number of switches, usually **8 or 16** (`switch_count`). Each switch is numbered `no` 1 to `switch_count`, as labelled on the relay board. There is no current measurement. The message layout is the same as on MQTT ([doc 3, Device 04](../03-webserver-device/README.md#device-04-vortex-smart-switch)).
 
@@ -638,7 +663,7 @@ The example is shortened to 3 switches. The device always sends **every** switch
 }
 ```
 
-If the credentials are different from the stored ones, the switch saves them and **restarts**.
+If the credentials are different from the stored ones, the switch saves them and **restarts**. The SSID can't be empty, and the SSID and password must fit the switch's buffers (31 and 63 characters); otherwise the message is ignored. To put the switch on a Vortex Hub, send the hub's Wi-Fi here ([Connecting a device to a Vortex Hub](#connecting-a-device-to-a-vortex-hub)).
 
 ---
 
@@ -681,6 +706,7 @@ At power-on both LEDs light briefly during the self-test.
 
 | Date | Change |
 |------|--------|
+| 2026-12-18 | Added "Connecting a device to a Vortex Hub": the app sends the hub's Wi-Fi (`Vortex_VHUB…`) with the device's normal Wi-Fi event. The app must not treat a `Vortex_VHUB…` network as a device. Smart Switch synced to the released firmware (`main`, 1.0.3) and no longer a specification. |
 | 2026-12-14 | Smart Switch synced to the firmware: switch names are up to 19 bytes (UTF-8), and `Error` is always `""` for now. |
 | 2026-12-14 | Added Device 04: Vortex Smart Switch (`SW`) as a specification: `switch_basic_data` with a dynamic `switches` array, partial `set_switch_basic`, `set_switch_wifi`. |
 | 2026-11-27 | Rewritten to match the firmware (valve `v3.3`, sensor unit `v2.0`, plug `v1.0`). Added connection details, types, validation rules and restart behaviour. Updated the Wi-Fi events, the sensor unit's `no_sensors`/`sensor_value` (numbers) and `device_name`, the lowercase calibration keys and the LED patterns. |
