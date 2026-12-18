@@ -998,10 +998,13 @@ Notes from converting the source document. Nothing below changes how the protoco
 11. **Field naming.** The same idea is spelled differently in different messages: `Sensor` vs `sensor`; `usr_state` (REST) vs `state` (device); `"unit name"` (with a space) vs `unit_name`.
 12. **Smart Switch schedule value.** The switch keeps the plug's schedule format, where the time window is the key. The value (`"1"`) has no meaning for the switch. Confirm the server ignores it, or agree on a cleaner format for both plug and switch.
 13. **Smart Switch `switch_count`.** The server learns it from the device's `state_data`. Until the first `state_data` arrives (a new unit that was never online), the server doesn't know how many switches to show. Decide whether the admin enters it when the unit is assigned.
+14. **Smart Switch schedules past midnight.** The switch firmware (1.0.3) accepts a window whose OFF time is earlier than its ON time and keeps it ON across midnight, for example `"22:00-02:00"`. The plug doesn't. Decide whether the app allows such windows for the switch, and whether `set_switch_schedule` passes them through.
+15. **Vortex Hub (`VHUB…`).** This doc has no hub messages. The MQTT side is in [doc 3, Device 05](../03-webserver-device/README.md#device-05-vortex-hub), and the web panel shows hubs, but the app has no hub screen. Decide whether the app lists hubs and shows that a device is behind a hub (`hub_info` lists the hub's devices and whether the hub hears each one). A device behind a hub keeps its own id and messages, so nothing else in this doc changes.
 
 ## Changelog
 
 | Date | Change |
 |------|--------|
+| 2026-12-18 | Open questions 14 (Smart Switch schedules past midnight) and 15 (Vortex Hub in the app). |
 | 2026-12-14 | Added D. Smart Switch (`SW`): `control_switch.php` with `set_switch_basic`, `set_switch_schedule` and `set_switch_sensor`; switch layouts of `device_basic_detail` and `device_schedule` with a dynamic `switches` array; partial updates; up to 5 schedule entries per switch. |
 | 2026-11-27 | Converted from the Google Doc to Markdown. Added Smart Plug and sensor attachment. |
